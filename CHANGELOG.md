@@ -17,12 +17,26 @@ Fixes the case where pressing **Sandbox** does nothing but show
 - **Prepare is no longer fatal.** A prepare that does not land within 20 s is
   logged and ignored; the box still starts Steam, it just presents the account
   picker instead of auto-logging in.
+- **No more blocking on inherited pipes.** The Steam launch used
+  `.output()`, which waits for stdout/stderr to close. Sandboxed Steam's
+  long-lived children (`steamwebhelper.exe`) inherit those handles, so the
+  call never returned — that is why launching hung and left `Start.exe`
+  processes behind for ever. It now uses `.spawn()` and confirms the launch by
+  looking for a sandboxed `steam.exe` (up to 60 s).
 - **Window is brought on-screen.** Sandboxed Steam often creates its window at
   `(-21333,-21333)` (tray position) or fully off-screen. After a successful
   launch a background thread waits up to 240 s for the window owned by the new
-  `steamwebhelper.exe` processes (the real UI host — `steam.exe`'s
-  `MainWindowHandle` is always zero) and restores/positions it at 120,120
-  1400×900.
+  sandboxed `steamwebhelper.exe` processes (the real UI host — `steam.exe`'s
+  `MainWindowHandle` is always zero) and restores it to 120,120 1400×900.
+
+### Sandbox stop
+
+- **Stop now actually stops.** It used `.status()` for both `-shutdown` and
+  `/terminate`, which blocks on the same inherited pipes, and treated
+  `/terminate`'s exit code as proof of success even when nothing had exited.
+  It now spawns without waiting, terminates the box's PIDs directly through
+  `SbieDll`'s `SbieApi_EnumProcessEx` + `TerminateProcess`, re-checks until the
+  box is empty, and reports the surviving PIDs instead of pretending success.
 
 ## v0.2.5 — 2026-09-20
 

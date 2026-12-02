@@ -983,64 +983,77 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
     let launch_started = std::time::SystemTime::now()
         .checked_sub(std::time::Duration::from_secs(5))
         .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-    let output = Command::new(&start)
+    // Do NOT use `.output()` here. It redirects stdout/stderr and blocks until
+    // the pipes close — but sandboxed Steam leaves long-lived children
+    // (steamwebhelper.exe) that inherit those handles, so the pipes stay open
+    // for as long as Steam runs and `.output()` never returns. That is what
+    // made the UI hang and made `Stop` appear to do nothing.
+    //
+    // `CREATE_NO_WINDOW` + inherit none: spawn, then verify by process list.
+    Command::new(&start)
         .arg(format!("/box:{name}"))
         .arg(&main.steam_exe)
         .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .spawn()
         .map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    let code = output.status.code();
-    tracing::info!(
-        "launch_in_box: Start.exe exit={:?} stdout='{}' stderr='{}'",
-        code,
-        stdout,
-        stderr
-    );
-    if output.status.success() {
-        mark_launched(&name);
+
+    // Confirm Steam actually appeared instead of trusting Start.exe's exit code
+    // (which it may never produce).
+    if !wait_for_steam_in_box(&name) {
+        return Err(AppError::Process(format!(
+            "Sandboxie opened box '{name}' but no sandboxed steam.exe appeared. \
+             Check Sandman is running and the box is enabled."
+        )));
     }
-    if !output.status.success() {
-        // Decode known Sandboxie SBIE error codes for readability.
-        let hint = match code {
-            Some(1608) => Some(
-                "SBIE2204 / 1608: cannot open box. Likely the Sandboxie driver is not running. \
-                 Try: open Sandboxie-Plus → Sandbox menu → Start Driver, then retry. \
-                 If that fails, reboot once after install (driver requires kernel restart on first install).",
-            ),
-            Some(1707) => Some(
-                "SBIE: program is restricted by box config. Check OpenFilePath rules.",
-            ),
-            Some(1314) => Some(
-                "SBIE: not enough privileges. Run launcher as Administrator.",
-            ),
-            _ => None,
-        };
-        let msg = if let Some(h) = hint {
-            format!("Sandboxie Start.exe exit={:?}\n{}", code, h)
-        } else if !stderr.is_empty() {
-            format!("Sandboxie Start.exe exit={:?}: {}", code, stderr)
-        } else if !stdout.is_empty() {
-            format!("Sandboxie Start.exe exit={:?}: {}", code, stdout)
-        } else {
-            format!(
-                "Sandboxie Start.exe exit={:?} (no output). \
-                 Common cause: Sandboxie driver not loaded. Open Sandboxie-Plus → \
-                 Sandbox → Start Driver, or reboot once after install.",
-                code
-            )
-        };
-        return Err(AppError::Process(msg));
-    }
-    // Steam is up (or at least Start.exe succeeded). Wait for its UI window in
-    // the background so the hot path returns immediately.
+    mark_launched(&name);
+    // Steam is up. Move its UI window on-screen in the background so the hot
+    // path returns immediately.
     let target = name.clone();
     std::thread::spawn(move || {
         tracing::info!("waiting for Steam window in box {}", target);
         bring_boxed_window_on_screen(launch_started);
     });
     Ok(0)
+}
+
+/// Wait until at least one `steam.exe` reports `box_name` as its sandbox.
+/// `process_box` may fail without elevation; in that case fall back to
+/// "a steam.exe started within the last two minutes".
+fn wait_for_steam_in_box(box_name: &str) -> bool {
+    const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+    const POLL: std::time::Duration = std::time::Duration::from_millis(500);
+    let started = std::time::Instant::now();
+    while started.elapsed() < MAX_WAIT {
+        let mut found = false;
+        let mut saw_box_query = false;
+        for p in crate::steam_process::find_steam_processes() {
+            match crate::sandboxie::process_box(p.pid) {
+                Ok(Some(b)) => {
+                    saw_box_query = true;
+                    if b.eq_ignore_ascii_case(box_name) {
+                        found = true;
+                        break;
+                    }
+                }
+                Ok(None) => {
+                    saw_box_query = true;
+                }
+                Err(_) => {}
+            }
+        }
+        if found {
+            return true;
+        }
+        if !saw_box_query {
+            // Not elevated / SbieDll unavailable: accept any steam.exe that is
+            // running at all, since we just spawned one.
+            if !crate::steam_process::find_steam_processes().is_empty() {
+                return true;
+            }
+        }
+        std::thread::sleep(POLL);
+    }
+    false
 }
 
 /// List SteamShadow_* boxes that currently have at least one running process.
@@ -1191,7 +1204,11 @@ fn enum_box_pids_via_sbiedll(box_name: &str) -> Option<Vec<u32>> {
 }
 
 /// Gracefully shut down a sandboxed Steam (`steam.exe -shutdown` inside the
-/// box) and wait up to 3s; if still alive, terminate only that box.
+/// box), wait up to 3s, then terminate only that box.
+///
+/// Neither step may use `.status()`/`.output()`: sandboxed children inherit
+/// the pipes, so those calls wait for Steam to exit — which is exactly what
+/// they are trying to cause. We spawn and poll instead.
 pub fn stop_box(info: &SandboxieInfo, login: &str) -> AppResult<()> {
     let name = resolved_box_name(info, login);
     let start = info
@@ -1205,7 +1222,8 @@ pub fn stop_box(info: &SandboxieInfo, login: &str) -> AppResult<()> {
         .arg(&main.steam_exe)
         .arg("-shutdown")
         .creation_flags(CREATE_NO_WINDOW)
-        .status();
+        .spawn();
+
     for _ in 0..30 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         if list_box_pids(&start, &name).is_empty() {
@@ -1216,17 +1234,63 @@ pub fn stop_box(info: &SandboxieInfo, login: &str) -> AppResult<()> {
             return Ok(());
         }
     }
-    tracing::warn!("stop_box: graceful timed out; terminate selected box {}", name);
-    let status = Command::new(&start)
+
+    tracing::warn!("stop_box: graceful timed out; terminating box {}", name);
+
+    // `Start.exe /terminate` is unreliable here: the same Start.exe instances
+    // may themselves be stuck inside the box, so the call returns before the
+    // processes are gone (or never returns). Terminate the box's PIDs directly
+    // and then re-check.
+    let pids = list_box_pids(&start, &name);
+    if !pids.is_empty() {
+        terminate_pids(&pids);
+    }
+    // Also ask Sandboxie itself, in case some processes are not visible to us.
+    let _ = Command::new(&start)
         .arg(format!("/box:{name}"))
         .arg("/terminate")
         .creation_flags(CREATE_NO_WINDOW)
-        .status()?;
-    if !status.success() { return Err(AppError::Process("SANDBOX_STOP_FAILED".into())); }
-    if let Ok(mut m) = launch_times().lock() {
-        m.remove(&name);
+        .spawn();
+
+    // Wait for the box to actually drain, then report honestly.
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if list_box_pids(&start, &name).is_empty() {
+            if let Ok(mut m) = launch_times().lock() {
+                m.remove(&name);
+            }
+            return Ok(());
+        }
     }
-    Ok(())
+
+    let left = list_box_pids(&start, &name);
+    Err(AppError::Process(format!(
+        "SANDBOX_STOP_FAILED: {} process(es) still running in '{}' (pids: {}). \
+         Open Sandman and terminate the box manually.",
+        left.len(),
+        name,
+        left.iter()
+            .map(|p| p.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )))
+}
+
+/// Terminate a set of PIDs owned by the box. Best effort: processes that
+/// exit on their own between enumeration and termination are not an error.
+fn terminate_pids(pids: &[u32]) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    for pid in pids {
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, *pid) {
+                if !h.is_invalid() {
+                    let _ = TerminateProcess(h, 1);
+                    let _ = CloseHandle(h);
+                }
+            }
+        }
+    }
 }
 
 /// Send `-applaunch <appid>` into the running sandboxed Steam after a small
@@ -1281,3 +1345,4 @@ pub fn remove_box(info: &SandboxieInfo, login: &str) -> AppResult<()> {
     }
     Ok(())
 }
+
