@@ -74,8 +74,13 @@ pub fn find_steam_ui_processes(newer_than: SystemTime) -> Vec<SteamUiProcess> {
     out
 }
 
-fn process_start_time(pid: u32) -> Option<SystemTime> {
-    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+/// True when `pid` started at or after `since`. Used to distinguish a process
+/// this launch created from one left over from an earlier session.
+pub fn process_is_newer_than(pid: u32, since: SystemTime) -> bool {
+    process_start_time(pid).is_some_and(|t| t >= since)
+}
+
+fn process_start_time(pid: u32) -> Option<SystemTime> {    use windows::Win32::Foundation::{CloseHandle, FILETIME};
     use windows::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };

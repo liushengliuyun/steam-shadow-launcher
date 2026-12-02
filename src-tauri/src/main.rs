@@ -23,7 +23,7 @@ mod vdf;
 mod workspace;
 
 fn main() {
-    tracing_subscriber::fmt().init();
+    init_logging();
 
     // Headless launch mode: if invoked with `--launch=<login>` we run the
     // chosen account through the normal launcher pipeline and exit, without
@@ -154,6 +154,43 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// Release builds are `windows_subsystem = "windows"`, so stdout is not
+/// connected to anything and every `tracing` line is silently dropped. That
+/// made launch/stop problems impossible to diagnose in the field. Write to a
+/// file under %LOCALAPPDATA% as well.
+fn init_logging() {
+    use std::fs::OpenOptions;
+
+    let dir = std::env::var("LOCALAPPDATA")
+        .map(|p| std::path::PathBuf::from(p).join("io.kilocode.steamshadow"))
+        .or_else(|_| std::env::current_dir())
+        .unwrap();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("launcher.log");
+
+    // Keep the file from growing without bound across months of use.
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 4 * 1024 * 1024 {
+            let _ = std::fs::rename(&path, dir.join("launcher.log.1"));
+        }
+    }
+
+    match OpenOptions::new().create(true).append(true).open(&path) {
+        Ok(file) => {
+            tracing_subscriber::fmt()
+                .with_writer(std::sync::Mutex::new(file))
+                .with_ansi(false)
+                .with_target(true)
+                .with_thread_ids(true)
+                .init();
+            tracing::info!("=== launcher start (pid {}) ===", std::process::id());
+        }
+        Err(_) => {
+            tracing_subscriber::fmt().init();
+        }
+    }
 }
 
 fn headless_launch(login: &str) -> Result<(), String> {

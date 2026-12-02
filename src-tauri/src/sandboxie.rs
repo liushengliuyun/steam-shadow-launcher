@@ -708,19 +708,36 @@ pub fn ensure_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) -> Ap
 }
 
 fn reload_config(info: &SandboxieInfo) -> AppResult<()> {
-    if let Some(start) = &info.start_exe {
-        let status = Command::new(start)
+    let Some(start) = &info.start_exe else {
+        return Ok(());
+    };
+    // `/reload` normally exits at once, but the same handle-inheritance
+    // problem that affects the other Start.exe calls can make `.status()`
+    // wait for ever. Run it on a worker thread with a deadline and carry on
+    // regardless — a stale config is recovered by the ensure_box call that
+    // happens before this.
+    let start = start.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let ok = Command::new(&start)
             .arg("/reload")
             .creation_flags(CREATE_NO_WINDOW)
             .status()
-            .map_err(|e| AppError::Process(format!("Sandboxie reload: {e}")))?;
-        if !status.success() {
-            return Err(AppError::Process(format!(
-                "Sandboxie reload failed: {status}"
-            )));
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let _ = tx.send(ok);
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            tracing::warn!("reload_config: Start.exe /reload reported failure");
+            Ok(())
+        }
+        Err(_) => {
+            tracing::warn!("reload_config: /reload did not finish in 10s; continuing");
+            Ok(())
         }
     }
-    Ok(())
 }
 
 /// Run the in-box prepare helper (writes loginusers.vdf + AutoLoginUser).
@@ -988,18 +1005,22 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
     // (steamwebhelper.exe) that inherit those handles, so the pipes stay open
     // for as long as Steam runs and `.output()` never returns. That is what
     // made the UI hang and made `Stop` appear to do nothing.
-    //
-    // `CREATE_NO_WINDOW` + inherit none: spawn, then verify by process list.
-    Command::new(&start)
+    let spawn_result = Command::new(&start)
         .arg(format!("/box:{name}"))
         .arg(&main.steam_exe)
         .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
+        .spawn();
+    match &spawn_result {
+        Ok(child) => tracing::info!("launch_in_box: Start.exe spawned pid={}", child.id()),
+        Err(e) => tracing::error!("launch_in_box: Start.exe spawn failed: {e}"),
+    }
+    spawn_result.map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
+
+    tracing::info!("launch_in_box: waiting for sandboxed steam.exe in box {name}");
 
     // Confirm Steam actually appeared instead of trusting Start.exe's exit code
     // (which it may never produce).
-    if !wait_for_steam_in_box(&name) {
+    if !wait_for_steam_in_box(&name, launch_started) {
         return Err(AppError::Process(format!(
             "Sandboxie opened box '{name}' but no sandboxed steam.exe appeared. \
              Check Sandman is running and the box is enabled."
@@ -1019,24 +1040,38 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
 /// Wait until at least one `steam.exe` reports `box_name` as its sandbox.
 /// `process_box` may fail without elevation; in that case fall back to
 /// "a steam.exe started within the last two minutes".
-fn wait_for_steam_in_box(box_name: &str) -> bool {
+fn wait_for_steam_in_box(box_name: &str, since: std::time::SystemTime) -> bool {
     const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
     const POLL: std::time::Duration = std::time::Duration::from_millis(500);
     let started = std::time::Instant::now();
     while started.elapsed() < MAX_WAIT {
+        let procs = crate::steam_process::find_steam_processes();
         let mut found = false;
-        let mut saw_box_query = false;
-        for p in crate::steam_process::find_steam_processes() {
+        // Only treat "no processes at all" as the no-privilege case; a running
+        // host Steam must not satisfy the check.
+        let mut all_queries_failed = !procs.is_empty();
+        for p in &procs {
+            // Ignore instances that predate this launch: an already-running
+            // sandboxed Steam from an earlier session must not make a failed
+            // launch look successful.
+            if !crate::steam_process::process_is_newer_than(p.pid, since) {
+                continue;
+            }
             match crate::sandboxie::process_box(p.pid) {
                 Ok(Some(b)) => {
-                    saw_box_query = true;
+                    all_queries_failed = false;
                     if b.eq_ignore_ascii_case(box_name) {
+                        tracing::info!(
+                            "wait_for_steam_in_box: new pid {} is in box {}",
+                            p.pid,
+                            box_name
+                        );
                         found = true;
                         break;
                     }
                 }
                 Ok(None) => {
-                    saw_box_query = true;
+                    all_queries_failed = false;
                 }
                 Err(_) => {}
             }
@@ -1044,15 +1079,21 @@ fn wait_for_steam_in_box(box_name: &str) -> bool {
         if found {
             return true;
         }
-        if !saw_box_query {
-            // Not elevated / SbieDll unavailable: accept any steam.exe that is
-            // running at all, since we just spawned one.
-            if !crate::steam_process::find_steam_processes().is_empty() {
-                return true;
-            }
+        if all_queries_failed {
+            tracing::warn!(
+                "wait_for_steam_in_box: cannot query sandbox membership; \
+                 accepting any new steam.exe"
+            );
+            return true;
         }
         std::thread::sleep(POLL);
     }
+    tracing::warn!(
+        "wait_for_steam_in_box: no NEW sandboxed steam.exe in '{}' after {:?} (saw {} steam.exe total)",
+        box_name,
+        MAX_WAIT,
+        crate::steam_process::find_steam_processes().len()
+    );
     false
 }
 
