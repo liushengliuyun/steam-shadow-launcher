@@ -2,7 +2,7 @@ use crate::error::{AppError, AppResult};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -27,6 +27,83 @@ struct ProcInfo {
     ppid: u32,
     name: String,
     exe_path: PathBuf,
+}
+
+/// One `steamwebhelper.exe` that is likely showing Steam's main UI.
+#[derive(Debug, Clone)]
+pub struct SteamUiProcess {
+    pub pid: u32,
+    pub started_at: SystemTime,
+    /// True when the process is sandboxed (Sandboxie reported a box for it).
+    pub sandboxed: bool,
+}
+
+impl SteamUiProcess {
+    /// True when the process was created at or after `since`.
+    pub fn is_newer_than(&self, since: SystemTime) -> bool {
+        self.started_at >= since
+    }
+}
+
+/// Candidate processes that render Steam's UI window. Steam puts the real
+/// interface in `steamwebhelper.exe`, not in `steam.exe`, so looking at the
+/// main process alone gives a false "no window" verdict.
+///
+/// `newer_than` filters by process start time so a launch only ever touches
+/// the instances it just created.
+pub fn find_steam_ui_processes(newer_than: SystemTime) -> Vec<SteamUiProcess> {
+    let mut out = Vec::new();
+    for p in enumerate_processes() {
+        if !p.name.eq_ignore_ascii_case("steamwebhelper.exe") {
+            continue;
+        }
+        let started_at = match process_start_time(p.pid) {
+            Some(t) if t >= newer_than => t,
+            _ => continue,
+        };
+        let sandboxed = crate::sandboxie::process_box(p.pid)
+            .ok()
+            .flatten()
+            .is_some();
+        out.push(SteamUiProcess {
+            pid: p.pid,
+            started_at,
+            sandboxed,
+        });
+    }
+    out
+}
+
+fn process_start_time(pid: u32) -> Option<SystemTime> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        if h.is_invalid() {
+            return None;
+        }
+        let mut creation = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let ok = GetProcessTimes(h, &mut creation, &mut exit, &mut kernel, &mut user).is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return None;
+        }
+        // FILETIME = 100ns ticks since 1601-01-01
+        let ticks = ((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64;
+        const EPOCH_DIFF_SECS: u64 = 11_644_473_600;
+        let secs = ticks / 10_000_000;
+        let nanos = ((ticks % 10_000_000) * 100) as u32;
+        Some(
+            SystemTime::UNIX_EPOCH
+                + std::time::Duration::from_secs(secs.saturating_sub(EPOCH_DIFF_SECS))
+                + std::time::Duration::from_nanos(nanos as u64),
+        )
+    }
 }
 
 /// Enumerate processes via Win32 ToolHelp32 snapshot (wmic is deprecated on W11 24H2+).

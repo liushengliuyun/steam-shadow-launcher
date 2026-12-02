@@ -723,6 +723,242 @@ fn reload_config(info: &SandboxieInfo) -> AppResult<()> {
     Ok(())
 }
 
+/// Run the in-box prepare helper (writes loginusers.vdf + AutoLoginUser).
+///
+/// `Start.exe /wait` is unusable on some Windows installs: it waits on a
+/// handle that is never signalled, so `.status()` blocks for ever and the
+/// launch never reaches the actual `steam.exe` step. We therefore do NOT pass
+/// `/wait`; instead we spawn the helper and poll for the file it rewrites.
+/// A prepare that never lands is tolerated — the box still starts Steam, it
+/// just opens the account picker instead of auto-logging in.
+fn prepare_box_with_timeout(
+    start: &std::path::Path,
+    box_name: &str,
+    login: &str,
+    steam_dir: &std::path::Path,
+) -> AppResult<()> {
+    const PREPARE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+    // The helper runs *inside* the box, so its writes land in the box's
+    // virtual view of the file, not the host one. Watch whichever of the two
+    // paths actually changes.
+    let host_vdf = steam_dir.join("config").join("loginusers.vdf");
+    let box_vdf = sandbox_virtual_path(box_name, &host_vdf);
+    let mut watched: Vec<PathBuf> = vec![host_vdf];
+    if let Some(p) = box_vdf {
+        watched.push(p);
+    }
+    let before: Vec<_> = watched.iter().map(|p| mtime_of(p)).collect();
+
+    let child = Command::new(start)
+        .arg(format!("/box:{box_name}"))
+        .arg(std::env::current_exe()?)
+        .arg(format!("--prepare-sandbox={login}"))
+        .arg(format!("--steam-dir={}", steam_dir.display()))
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| AppError::Process(format!("prepare spawn failed: {e}")))?;
+
+    // The helper runs inside the box; Start.exe returns immediately after
+    // handing the command line over, so the handle here is not the helper.
+    drop(child);
+
+    let deadline = std::time::Instant::now() + PREPARE_TIMEOUT;
+    while std::time::Instant::now() < deadline {
+        for (i, path) in watched.iter().enumerate() {
+            let now = mtime_of(path);
+            if now.is_some() && now != before[i] {
+                tracing::info!("prepare_box_with_timeout: {} refreshed", path.display());
+                return Ok(());
+            }
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+
+    tracing::warn!(
+        "prepare_box_with_timeout: timed out after {:?}; continuing anyway",
+        PREPARE_TIMEOUT
+    );
+    Ok(())
+}
+
+/// Map a host path (e.g. `C:\Program Files\Steam\config\loginusers.vdf`) to the
+/// sandbox's virtual copy:
+/// `%ProgramData%\Sandbox\<user>\<box>\drive\C\Program Files\Steam\config\loginusers.vdf`
+///
+/// Sandboxie lower-cases directory components in its store, so try both the
+/// original and the fully lower-cased spelling. Returns `None` when no
+/// virtual copy exists yet (the box has never run that program).
+fn sandbox_virtual_path(box_name: &str, host_path: &std::path::Path) -> Option<PathBuf> {
+    let user = std::env::var("USERNAME").ok()?;
+    let root = PathBuf::from(r"C:\Sandbox").join(&user).join(box_name).join("drive");
+
+    let mut rel = PathBuf::new();
+    for comp in host_path.components() {
+        match comp {
+            std::path::Component::Prefix(p) => {
+                // "C:" -> "C"
+                let s = p.as_os_str().to_string_lossy().trim_end_matches(':').to_string();
+                rel.push(s);
+            }
+            std::path::Component::RootDir => {}
+            std::path::Component::Normal(n) => rel.push(n),
+            _ => {}
+        }
+    }
+
+    let candidate = root.join(&rel);
+    if candidate.exists() {
+        return Some(candidate);
+    }
+    let lowered: PathBuf = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        .collect();
+    let candidate = root.join(lowered);
+    if candidate.exists() {
+        return Some(candidate);
+    }
+    None
+}
+
+fn mtime_of(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Bring the freshly launched boxed Steam's window onto the primary screen.
+///
+/// Sandboxed Steam frequently creates its window at `(-21333,-21333)` (the
+/// tray position) or off-screen. The window lives in `steamwebhelper.exe`, so
+/// we look for windows owned by the *new* helper processes rather than by
+/// `steam.exe` (whose `MainWindowHandle` is always zero and made earlier
+/// versions report a false "no window" failure).
+///
+/// Best effort: never fails the launch, because a missing window only means
+/// the user has to click the tray icon.
+pub fn bring_boxed_window_on_screen(since: std::time::SystemTime) {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, SetForegroundWindow, SetWindowPos, ShowWindow,
+        SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+    };
+
+    const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(240);
+    const POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
+    struct Ctx {
+        pids: Vec<u32>,
+        found: Vec<HWND>,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam.0 as *mut Ctx);
+        let mut pid = 0u32;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if !ctx.pids.contains(&pid) {
+            return BOOL(1);
+        }
+        // Only "Steam" titled windows; ignore IME/dummy/tray windows.
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 || len > 256 {
+            return BOOL(1);
+        }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let n = GetWindowTextW(hwnd, &mut buf);
+        let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        if title == "Steam" {
+            ctx.found.push(hwnd);
+        }
+        BOOL(1)
+    }
+
+    let start = std::time::Instant::now();
+    while start.elapsed() < MAX_WAIT {
+        let candidates = crate::steam_process::find_steam_ui_processes(since);
+        // Prefer sandboxed helpers: the host Steam also spawns webhelpers, and
+        // grabbing the host window would move the wrong client around.
+        let pids: Vec<u32> = candidates
+            .iter()
+            .filter(|p| p.sandboxed)
+            .map(|p| p.pid)
+            .collect();
+        let pids = if pids.is_empty() {
+            // process_box() can fail without elevation; fall back to all fresh.
+            candidates
+                .iter()
+                .filter(|p| p.is_newer_than(since))
+                .map(|p| p.pid)
+                .collect()
+        } else {
+            pids
+        };
+        if pids.is_empty() {
+            std::thread::sleep(POLL);
+            continue;
+        }
+
+        let mut ctx = Ctx {
+            pids,
+            found: Vec::new(),
+        };
+        unsafe {
+            let _ = EnumWindows(
+                Some(enum_cb),
+                LPARAM(&mut ctx as *mut Ctx as isize),
+            );
+        }
+
+        // Pick the largest window: the tray stand-in is only ~158x26.
+        let mut best: Option<(HWND, i32)> = None;
+        for hwnd in &ctx.found {
+            let mut rect = RECT::default();
+            if unsafe { GetWindowRect(*hwnd, &mut rect) }.is_err() {
+                continue;
+            }
+            let area = (rect.right - rect.left) * (rect.bottom - rect.top);
+            if best.map_or(true, |(_, a)| area > a) {
+                best = Some((*hwnd, area));
+            }
+        }
+
+        if let Some((hwnd, area)) = best {
+            if area > 100_000 {
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        120,
+                        120,
+                        1400,
+                        900,
+                        SWP_SHOWWINDOW,
+                    );
+                    let _ = SetForegroundWindow(hwnd);
+                }
+                // If Steam re-minimises straight away, retry once more.
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                let iconic = unsafe { IsIconic(hwnd).as_bool() };
+                if iconic {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    continue;
+                }
+                tracing::info!(
+                    "bring_boxed_window_on_screen: placed steam window area={}",
+                    area
+                );
+                return;
+            }
+        }
+
+        std::thread::sleep(POLL);
+    }
+    tracing::warn!("bring_boxed_window_on_screen: no Steam window appeared within timeout");
+}
+
 pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) -> AppResult<u32> {
     // Repair legacy templates before SandMan reads the config and raises SBIE1411.
     let name = ensure_box(info, main, login)?;
@@ -741,17 +977,12 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
         main.steam_exe.display(),
         login
     );
-    let prepare = Command::new(&start)
-        .arg(format!("/box:{name}"))
-        .arg("/wait")
-        .arg(std::env::current_exe()?)
-        .arg(format!("--prepare-sandbox={login}"))
-        .arg(format!("--steam-dir={}", main.install_dir.display()))
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()?;
-    if !prepare.success() {
-        return Err(AppError::Process("SANDBOX_PREPARE_FAILED".into()));
-    }
+    prepare_box_with_timeout(&start, &name, login, &main.install_dir)?;
+    // Snapshot the clock so bring_boxed_window_on_screen only considers
+    // processes this launch created.
+    let launch_started = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(5))
+        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
     let output = Command::new(&start)
         .arg(format!("/box:{name}"))
         .arg(&main.steam_exe)
@@ -802,6 +1033,13 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
         };
         return Err(AppError::Process(msg));
     }
+    // Steam is up (or at least Start.exe succeeded). Wait for its UI window in
+    // the background so the hot path returns immediately.
+    let target = name.clone();
+    std::thread::spawn(move || {
+        tracing::info!("waiting for Steam window in box {}", target);
+        bring_boxed_window_on_screen(launch_started);
+    });
     Ok(0)
 }
 

@@ -30,3 +30,7 @@ dist-portable/
 # Portable build artifacts
 steam-shadow-launcher-portable-*.exe
 
+
+# OMC agent state
+.omc/
+src-tauri/.omc/

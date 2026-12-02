@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — fix Sandboxie launch hang (fork)
+
+Fixes the case where pressing **Sandbox** does nothing but show
+`LAUNCH FAILED: Sandboxie Start.exe exit=Some(1073807364) (no output).`
+
+### Sandbox launch
+
+- **Removed `/wait` from the prepare step.** On some Windows installs
+  `Start.exe /wait` waits on a handle that is never signalled, so the call
+  blocked forever (or returned 1 immediately, depending on timing) and the
+  launch never reached the `steam.exe` invocation. The helper is now spawned
+  without `/wait` and its result is confirmed by polling the `loginusers.vdf`
+  it rewrites — host copy first, then the box's virtual copy under
+  `C:\Sandbox\<user>\<box>\drive\...`.
+- **Prepare is no longer fatal.** A prepare that does not land within 20 s is
+  logged and ignored; the box still starts Steam, it just presents the account
+  picker instead of auto-logging in.
+- **Window is brought on-screen.** Sandboxed Steam often creates its window at
+  `(-21333,-21333)` (tray position) or fully off-screen. After a successful
+  launch a background thread waits up to 240 s for the window owned by the new
+  `steamwebhelper.exe` processes (the real UI host — `steam.exe`'s
+  `MainWindowHandle` is always zero) and restores/positions it at 120,120
+  1400×900.
+
 ## v0.2.5 — 2026-09-20
 
 Обновление относительно опубликованной v0.2.3 включает исправления Steam/Sandboxie, работу с подтверждениями и новый компактный интерфейс.
