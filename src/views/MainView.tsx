@@ -6,7 +6,6 @@ import { ImportAccountsModal } from "../components/ImportAccountsModal";
 import { SwitchWarnDialog } from "../components/SwitchWarnDialog";
 import { GamePickerModal } from "../components/GamePickerModal";
 import { SandboxieInstallModal } from "../components/SandboxieInstallModal";
-import { AdminRestartDialog } from "../components/AdminRestartDialog";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Spinner } from "../components/Spinner";
 import { api, type RunningSandbox } from "../api/tauri";
@@ -41,7 +40,6 @@ export function MainView({ onManage, onConfirmations }: { onManage(login: string
   const [showImport, setShowImport] = useState(false);
   const [warnLogin, setWarnLogin] = useState<string | null>(null);
   const [pickGameLogin, setPickGameLogin] = useState<string | null>(null);
-  const [adminPrompt, setAdminPrompt] = useState<null | { login: string }>(null);
   const [showSbInstall, setShowSbInstall] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [stoppingLogin, setStoppingLogin] = useState<string | null>(null);
@@ -95,15 +93,9 @@ export function MainView({ onManage, onConfirmations }: { onManage(login: string
     launchGuard.current = true;
     try {
     const mode = settings?.defaultLaunchMode ?? "switch";
-    if (mode === "sandbox") {
-      try {
-        const elevated = await api.isElevated();
-        if (!elevated) {
-          setAdminPrompt({ login });
-          return;
-        }
-      } catch (e) { toast("error", String(e)); return; }
-    }
+    // Sandbox mode deliberately runs unelevated: an elevated caller leaves
+    // Start.exe stuck and the sandboxed Steam never starts. Admin is only
+    // needed to create a box, which the backend reports itself.
     if (mode === "switch") {
       try {
         const games = await api.listRunningGames();
@@ -133,10 +125,9 @@ export function MainView({ onManage, onConfirmations }: { onManage(login: string
     } catch (e: any) {
       setLaunching(null);
       const msg = String(e);
-      if (msg.includes("NEED_ADMIN")) {
-        setAdminPrompt({ login });
-        return;
-      }
+      // Sandbox launches no longer require elevation: an elevated caller is
+      // what made Start.exe hang. The launcher only needs admin to *create* a
+      // box, which the backend reports in its own words.
       if (msg.toLowerCase().includes("sandboxie") && msg.toLowerCase().includes("not installed")) {
         setShowSbInstall(true);
         toast("error", t("main.launchFailed", { msg }));
@@ -276,14 +267,6 @@ export function MainView({ onManage, onConfirmations }: { onManage(login: string
         login={pickGameLogin}
         onLaunch={tryLaunch}
         onClose={() => setPickGameLogin(null)}
-      />
-      <AdminRestartDialog
-        open={!!adminPrompt}
-        onCancel={() => setAdminPrompt(null)}
-        onContinue={async () => {
-          setAdminPrompt(null);
-          try { await api.relaunchAsAdmin(); } catch (e: any) { toast("error", String(e)); }
-        }}
       />
       <SandboxieInstallModal
         open={showSbInstall}
