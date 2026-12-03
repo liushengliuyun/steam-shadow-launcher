@@ -24,8 +24,10 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 
+/// Self-update source. Points at the fork that actually publishes the builds
+/// described in README (upstream only ships up to v0.2.5).
 const REPO_RELEASES: &str =
-    "https://api.github.com/repos/Shightrox/steam-shadow-launcher/releases/latest";
+    "https://api.github.com/repos/liushengliuyun/steam-shadow-launcher/releases/latest";
 
 #[derive(Debug, Deserialize)]
 struct GhAsset {

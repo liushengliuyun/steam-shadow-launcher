@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased — fix Sandboxie launch hang (fork)
+## v0.3.0 — 2026-12-03
 
-Fixes the case where pressing **Sandbox** does nothing but show
+Makes the project usable from a clean machine, fixes sandbox launching for
+good, and adds a Simplified Chinese UI.
+
+The headline bug: pressing **Sandbox** did nothing but show
 `LAUNCH FAILED: Sandboxie Start.exe exit=Some(1073807364) (no output).`
 
 ### Sandbox launch
@@ -37,6 +40,63 @@ Fixes the case where pressing **Sandbox** does nothing but show
   It now spawns without waiting, terminates the box's PIDs directly through
   `SbieDll`'s `SbieApi_EnumProcessEx` + `TerminateProcess`, re-checks until the
   box is empty, and reports the surviving PIDs instead of pretending success.
+
+### The real root cause: elevation
+
+- **An elevated launcher breaks Start.exe.** When the launcher runs with
+  administrator rights, Sandboxie's `Start.exe` hangs in a single-threaded
+  wait and the sandbox never starts; the same call from an unelevated process
+  returns in about a second. The `NEED_ADMIN` gate, the UAC relaunch and the
+  `<AdminRestartDialog>` are gone. The launcher now runs unelevated, as it
+  should, and the first box creation is the only place that asks for
+  administrator rights.
+- **File logging.** Release builds are `windows_subsystem = "windows"`, so
+  every `tracing` line went nowhere and field problems were undiagnosable.
+  Logs now go to `%LOCALAPPDATA%\io.kilocode.steamshadow\launcher.log` (4 MB
+  rotation).
+
+### First run from zero
+
+- **Sandboxie installer ships with the build.** `download::find_bundled_installer`
+  looks for `Sandboxie-Plus-x64-*.exe` next to the launcher (and in `vendor/`,
+  `sandboxie/`, `resources/`), and installs it without touching the network.
+  `npm run portable` (scripts/make-portable.ps1) builds and stages the launcher
+  + installer + SHA256SUMS into `dist-portable/`.
+- **GitHub mirrors.** When the installer is not bundled, API and asset
+  downloads fall back through `ghfast.top`, `gh-proxy.com`, `ghproxy.net` and
+  `mirror.ghproxy.com`. Truncated downloads (a proxy dying mid-stream with
+  HTTP 200) are rejected instead of handing a broken .exe to the installer.
+- **First-run wizard explains the prerequisites:** Sandboxie is required for
+  sandbox mode, and the launcher must not be started as administrator. Status
+  of the Sandboxie installation is shown with an inline install button.
+- **The launcher never has to be started as administrator.** Creating a box
+  still needs admin once, so `launch_in_box` now runs a one-shot elevated copy
+  of itself (`--create-box=<login>`) through a UAC prompt; that helper only
+  writes `Sandboxie.ini` and never spawns `Start.exe`. Previously an unelevated
+  launcher dead-ended with "not configured yet".
+- **Language follows the OS.** `default_lang()` used to hardcode `"ru"`. It now
+  reads `GetUserDefaultLocaleName()` and maps `zh*` → Chinese, `ru*` → Russian,
+  everything else → English.
+
+### 中文 / Chinese
+
+- **简体中文界面.** Full `zh` dictionary (`src/i18n.zh.ts`), language switch in
+  the sidebar (中文 / RU / EN), system-language default. `tests/i18n.test.mjs`
+  enforces key parity, non-empty strings, placeholder agreement and that the
+  Chinese dictionary is actually Chinese.
+
+### UI fixes
+
+- **The 中文 button no longer wraps into two vertical glyphs.** `theme.css`
+  loads after `styles.css` and overrode the toggle with `flex: 0`, which
+  collapsed the button below its text width. It now uses `flex: 0 0 auto`,
+  `min-width: 34px` and `white-space: nowrap`.
+- **CJK font fallback.** The bundled Departure Mono pixel font has no Han
+  glyphs; the stack now falls back to Microsoft YaHei UI / PingFang SC /
+  Noto Sans SC instead of rendering tofu boxes.
+- **Self-update points at the fork** (`liushengliuyun/steam-shadow-launcher`).
+  Upstream stopped publishing at v0.2.5, so a build pointing there would never
+  see an update.
 
 ## v0.2.5 — 2026-09-20
 

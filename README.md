@@ -4,14 +4,14 @@ Steam account switcher, parallel launcher and desktop authenticator for Windows.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-66edb7)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-242d29)
-![Source version](https://img.shields.io/badge/source-v0.2.5-242d29)
+![Source version](https://img.shields.io/badge/source-v0.3.0-242d29)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-2-242d29)](https://tauri.app)
 
-**Русский** · [English](#english) · [Releases](https://github.com/Shightrox/steam-shadow-launcher/releases)
+**Русский** · [English](#english) · [简体中文](#简体中文) · [Releases](https://github.com/liushengliuyun/steam-shadow-launcher/releases)
 
 Компактные плитки аккаунтов, Steam Guard и запуск Steam в одном окне. Тёмный интерфейс с зелёными акцентами, пиксельным шрифтом, полупрозрачными панелями и плавными частицами на фоне.
 
-## Скриншоты v0.2.5
+## Скриншоты v0.2.5 (интерфейс без изменений)
 
 Текущий интерфейс приложения с демонстрационными аккаунтами и операциями. Коды и идентификаторы на снимках вымышлены.
 
@@ -36,21 +36,23 @@ Steam account switcher, parallel launcher and desktop authenticator for Windows.
 - **Подтверждения.** Общая очередь продаж и обменов, фильтр по аккаунту, изображения предметов, раскрываемые списки «Вы отдаёте / Вы получаете», подтверждение или отклонение выбранных операций.
 - **Восстановление сессии.** Обновление токена; при необходимости — вход с сохранённым паролем и автоматическая отправка Steam Guard. Если Steam требует дополнительную проверку, приложение предлагает ручной вход.
 - **Фоновый опрос.** Настраиваемый интервал и отдельные переключатели автоподтверждения исходящих обменов и продаж. Автоподтверждение по умолчанию выключено.
-- **Оформление.** Плотность стекла, яркость частиц и анимация настраиваются. Размер окна можно менять; поддерживаются русский и английский языки.
+- **Оформление.** Плотность стекла, яркость частиц и анимация настраиваются. Размер окна можно менять; интерфейс на русском, английском и китайском; язык по умолчанию — системный.
 - **Восстановление после переключения.** Согласованные бэкапы Steam, откат последнего переключения и обслуживание папки `backups`.
 
 ## Установка и первый запуск
 
-Готовые сборки находятся в [Releases](https://github.com/Shightrox/steam-shadow-launcher/releases). Скачайте `SteamShadowLauncher-v<version>-x64-portable.exe`; контрольные суммы публикуются в `SHA256SUMS.txt`.
+Готовые сборки находятся в [Releases](https://github.com/liushengliuyun/steam-shadow-launcher/releases). Скачайте `SteamShadowLauncher-v<version>-x64-portable.exe`; контрольные суммы публикуются в `SHA256SUMS.txt`.
 
-**Актуальная версия — [v0.2.5](https://github.com/Shightrox/steam-shadow-launcher/releases/tag/v0.2.5). [Скачать portable для Windows x64](https://github.com/Shightrox/steam-shadow-launcher/releases/download/v0.2.5/SteamShadowLauncher-v0.2.5-x64-portable.exe).** Скриншоты выше показывают эту сборку.
+**Актуальная версия — [v0.3.0](https://github.com/liushengliuyun/steam-shadow-launcher/releases/tag/v0.3.0). [Скачать portable для Windows x64](https://github.com/liushengliuyun/steam-shadow-launcher/releases/download/v0.3.0/SteamShadowLauncher-v0.3.0-x64-portable.exe).** Установщик Sandboxie-Plus идёт в комплекте. Скриншоты выше сделаны на v0.2.5 — интерфейс с тех пор не менялся, кроме переключателя языка.
 
 1. Запустите приложение и выберите папку данных (workspace).
 2. Импортируйте аккаунты, сохранённые в локальном Steam, или добавьте аккаунт вручную. Если Steam больше не принимает сохранённую сессию, потребуется повторный вход.
-3. Выберите **Switch** для переключения основного Steam или **Sandbox** для параллельного запуска. Для Sandbox приложение предложит установить Sandboxie-Plus и запросит права администратора.
+3. Выберите **Switch** для переключения основного Steam или **Sandbox** для параллельного запуска. Для Sandbox приложение предложит установить Sandboxie-Plus (официальный установщик идёт в комплекте со сборкой).
 4. Для 2FA импортируйте `.maFile` или откройте мастер в разделе **Steam Guard**. Привязка может потребовать проверку почты или телефона со стороны Steam.
 
-Portable-сборка не требует установки лаунчера. Настройки хранятся в `%APPDATA%\SteamShadowLauncher\`, данные аккаунтов — в выбранной папке workspace. Sandboxie-Plus устанавливается отдельно и не входит в `.exe` лаунчера.
+Portable-сборка не требует установки лаунчера. Настройки хранятся в `%APPDATA%\SteamShadowLauncher\`, данные аккаунтов — в выбранной папке workspace.
+
+> **Не запускайте лаунчер от имени администратора.** Запущенный с повышенными правами `Start.exe` из Sandboxie зависает, и песочница не стартует; обычный запуск двойным щелчком работает за секунды. Права администратора нужны только один раз — при установке Sandboxie (запрос UAC выдаёт сам установщик) и при создании песочницы.
 
 ### Switch и Sandbox
 
@@ -78,7 +80,7 @@ Portable-сборка не требует установки лаунчера. �
 Нужны Windows 10/11 x64, Node.js 20+, [Rust stable](https://rustup.rs/) и MSVC Build Tools с компонентом **Desktop development with C++**.
 
 ```powershell
-git clone https://github.com/Shightrox/steam-shadow-launcher.git
+git clone https://github.com/liushengliuyun/steam-shadow-launcher.git
 cd steam-shadow-launcher
 npm ci
 npm run tauri build -- --no-bundle
@@ -124,7 +126,7 @@ Steam Shadow Launcher combines Steam account switching, parallel clients via San
 
 ### Current version and screenshots
 
-The current release is **[v0.2.5](https://github.com/Shightrox/steam-shadow-launcher/releases/tag/v0.2.5)**. **[Download the Windows x64 portable build](https://github.com/Shightrox/steam-shadow-launcher/releases/download/v0.2.5/SteamShadowLauncher-v0.2.5-x64-portable.exe).** The screenshots above show this version; all accounts, codes and operations in them are synthetic.
+The current release is **[v0.3.0](https://github.com/liushengliuyun/steam-shadow-launcher/releases/tag/v0.3.0)**. **[Download the Windows x64 portable build](https://github.com/liushengliuyun/steam-shadow-launcher/releases/download/v0.3.0/SteamShadowLauncher-v0.3.0-x64-portable.exe).** The Sandboxie-Plus installer ships with it. The screenshots above were taken on v0.2.5 — the UI is unchanged since, apart from the language switch; all accounts, codes and operations in them are synthetic.
 
 - [Accounts and inline 2FA](docs/screenshots/accounts-v025.jpg)
 - [Market confirmations and both sides of a trade](docs/screenshots/confirmations-v025.jpg)
@@ -138,18 +140,20 @@ The current release is **[v0.2.5](https://github.com/Shightrox/steam-shadow-laun
 - **Confirmations:** a shared queue with account filtering, item images, expandable give/receive lists and bulk approval or rejection.
 - **Session recovery:** refresh the token first, then use an optionally saved password and Steam Guard to sign in again. Additional Steam challenges require manual input.
 - **Background polling:** adjustable interval and separate auto-confirm options for outgoing trades and market listings. Auto-confirm is off by default.
-- **Appearance:** adjustable glass density, particle brightness and motion; resizable window; Russian and English UI.
+- **Appearance:** adjustable glass density, particle brightness and motion; resizable window; Chinese, English and Russian UI, defaulting to the system language.
 - **Backups:** paired Steam restore points, rollback and cleanup of legacy backup files.
 
 ### Install and start
 
-Download `SteamShadowLauncher-v<version>-x64-portable.exe` from [Releases](https://github.com/Shightrox/steam-shadow-launcher/releases). Checksums are provided in `SHA256SUMS.txt`.
+Download `SteamShadowLauncher-v<version>-x64-portable.exe` from [Releases](https://github.com/liushengliuyun/steam-shadow-launcher/releases). Checksums are provided in `SHA256SUMS.txt`.
 
-Choose a workspace, then import accounts saved in the local Steam client or add an account manually. Steam may ask you to sign in again if its saved authorization has expired. Select **Switch** to restart the main client under another account, or **Sandbox** to launch an additional client. Sandbox requires administrator privileges and a separate Sandboxie-Plus installation, available through the app. Some games and anti-cheat systems do not support sandboxed execution.
+Choose a workspace, then import accounts saved in the local Steam client or add an account manually. Steam may ask you to sign in again if its saved authorization has expired. Select **Switch** to restart the main client under another account, or **Sandbox** to launch an additional client. Sandbox requires Sandboxie-Plus — the official installer ships next to the portable build, so the app installs it without a download. Some games and anti-cheat systems do not support sandboxed execution.
 
 Import a `.maFile` or use the **Steam Guard** enrollment wizard for 2FA. Steam may require email or phone verification during enrollment.
 
 The portable launcher stores settings in `%APPDATA%\SteamShadowLauncher\` and account data in your chosen workspace.
+
+> **Do not run the launcher as administrator.** An elevated launcher makes Sandboxie's `Start.exe` hang, and the sandbox never starts; a normal double-click launch takes seconds. Administrator rights are needed only once — for installing Sandboxie (the installer raises its own UAC prompt) and for creating a sandbox.
 
 ### Data and recovery
 
@@ -166,13 +170,15 @@ Removing an authenticator from the launcher removes its local copy; disabling St
 Requirements: Windows 10/11 x64, Node.js 20+, Rust stable and MSVC Build Tools with **Desktop development with C++**.
 
 ```powershell
-git clone https://github.com/Shightrox/steam-shadow-launcher.git
+git clone https://github.com/liushengliuyun/steam-shadow-launcher.git
 cd steam-shadow-launcher
 npm ci
 npm run tauri build -- --no-bundle
 ```
 
 Binary: `src-tauri/target/release/steam-shadow-launcher.exe`. Use `npm run tauri build` for installers in `src-tauri/target/release/bundle/`, or `npm run tauri dev` for development.
+
+For a distributable portable drop-in (launcher + bundled Sandboxie installer + checksums) run `npm run portable`; the result lands in `dist-portable/`. Put `Sandboxie-Plus-x64-*.exe` in `vendor/` first if you already have it, otherwise the script downloads it.
 
 Run `npm test`, `npm run build` and `cargo test --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=1` for automated checks. Live trades and compatibility with every sandboxed game are not covered by these tests.
 
@@ -183,3 +189,66 @@ For the synthetic screenshot fixture, run `npm run build`, then `python tests/ui
 Built with Tauri, React, Vite and Zustand; Sandboxie-Plus provides the external sandbox component. Departure Mono by Helena Zhang is bundled under the [SIL Open Font License](src/assets/DepartureMono-LICENSE.txt). SDA and steamguard-cli provide reference material on the authenticator protocol.
 
 [MIT](LICENSE). An independent project, not affiliated with Valve.
+
+---
+
+## 简体中文
+
+Steam Shadow Launcher 把 Steam 账号切换、Sandboxie-Plus 多开和桌面 Steam 令牌合到一个窗口里。深色界面配绿色点缀、自带像素字体、半透明面板和可调背景粒子。界面语言：简体中文 / English / Русский（首次启动按系统语言自动选择）。
+
+> 只想直接用？见 [从零开始使用](docs/QUICKSTART-zh.md)：双击哪个文件、哪些事不能做，一页讲完。
+
+### 功能
+
+- **切换 / 沙箱：** 切换主 Steam 客户端，或通过 Sandboxie-Plus 并行运行多个客户端。共用已安装的游戏，可直接启动某个游戏，也能为账号创建桌面快捷方式。
+- **账号磁贴：** 头像、2FA 验证码与倒计时、一键复制、上次启动时间、启动次数、收藏、会话状态与沙箱控制。支持搜索和列表视图。
+- **Steam 令牌：** `.maFile` 导入/导出、本地生成验证码、绑定向导，以及未完成绑定的续做。
+- **确认：** 汇总所有账号的出售与交易，支持按账号筛选、物品图片、展开「你付出 / 你获得」、批量允许或拒绝。
+- **会话恢复：** 先刷新令牌；失败时用可选保存的密码 + Steam 令牌重新登录。Steam 需要额外验证时，会提示手动输入。
+- **后台轮询：** 可调间隔，交易确认与市场上架分别开关。自动确认默认关闭。
+- **外观：** 可调毛玻璃浓度、粒子亮度与动画；窗口可缩放。
+- **备份：** 成对的 Steam 还原点、撤销上次切换、旧备份清理。
+
+### 安装与首次启动
+
+从 [Releases](https://github.com/liushengliuyun/steam-shadow-launcher/releases) 下载 `SteamShadowLauncher-v<version>-x64-portable.exe`，校验值见 `SHA256SUMS.txt`。安装包目录里同时附带 `Sandboxie-Plus-x64-*.exe`，首次使用沙箱时可离线安装。
+
+1. 双击启动（**不要**右键「以管理员身份运行」），选择工作区目录。
+2. 导入本机 Steam 中保存的账号，或手动添加。若 Steam 不再接受保存的会话，需要重新登录。
+3. 选 **切换** 换号重启主 Steam；选 **沙箱** 并行开第二个 Steam。沙箱模式需要 Sandboxie-Plus，程序会提示安装。
+4. 要用 2FA，导入 `.maFile`，或在「Steam 令牌」里走绑定向导。Steam 可能要求邮箱或手机验证。
+
+> **千万别用管理员身份运行本程序。** 以管理员身份启动时，Sandboxie 的 `Start.exe` 会卡死，沙箱永远起不来；普通双击只要几秒钟。管理员权限只在两处需要：安装 Sandboxie（安装程序自己弹 UAC）和首次创建沙箱。
+
+### 数据与恢复
+
+可选的主密码用 Argon2id + AES-256-GCM 加密 `.maFile`。不设主密码时这些文件保持明文。生成验证码、恢复会话、处理确认前需先解锁保险库。
+
+勾选「记住密码」后，Steam 密码只在认证成功后保存，与 `.maFile` 分开存放，由当前 Windows 用户的 DPAPI 保护；导出 `.maFile` 时不含该密码，可用「忘记已保存的密码」删除。**仅移动工作区目录不会把密码带到另一个 Windows 账户或另一台电脑。**
+
+从程序中移除令牌只删除本地副本；在 Steam 一侧停用 Steam Guard 需要到 Steam 操作。请妥善保管撤销码和 `.maFile` 备份。
+
+`<工作区>/backups/` 最多保留 10 个还原点，每个包含 `loginusers.vdf` 与 `AutoLoginUser`；完全相同的状态会跳过。旧格式成对备份会自动迁移，未配对与无关文件原样保留。撤销与清理在设置中。
+
+### 从源码构建
+
+需要 Windows 10/11 x64、Node.js 20+、Rust stable、安装了「使用 C++ 的桌面开发」的 MSVC 生成工具。
+
+```powershell
+git clone https://github.com/liushengliuyun/steam-shadow-launcher.git
+cd steam-shadow-launcher
+npm ci
+npm run tauri build -- --no-bundle
+```
+
+二进制位于 `src-tauri/target/release/steam-shadow-launcher.exe`。要生成安装包用 `npm run tauri build`（输出在 `src-tauri/target/release/bundle/`），开发模式用 `npm run tauri dev`。
+
+要发布可用的便携包（启动器 + 附带 Sandboxie 安装程序 + 校验值）运行 `npm run portable`，结果在 `dist-portable/`。如果手上已有安装程序，先放进 `vendor/`；否则脚本会自动下载。
+
+自动检查：`npm test`、`npm run build`、`cargo test --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=1`。真实交易和各款游戏的沙箱兼容性不在这些测试覆盖范围内。
+
+### 致谢与许可
+
+基于 Tauri、React、Vite 和 Zustand 构建；沙箱能力来自外部的 Sandboxie-Plus。Departure Mono 字体由 Helena Zhang 以 [SIL Open Font License](src/assets/DepartureMono-LICENSE.txt) 提供。SDA 与 steamguard-cli 提供了认证器协议的参考资料。
+
+[MIT](LICENSE)。独立项目，与 Valve 无关。
