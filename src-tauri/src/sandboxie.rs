@@ -1054,7 +1054,13 @@ fn spawn_start_exe(start: &std::path::Path, args: &[String]) -> AppResult<()> {
     // handshake stall (Start.exe ends up in Wait/UserRequest with a single
     // thread and the sandboxed image never starts). DETACHED_PROCESS is the
     // right flag for a GUI parent.
-    const FLAGS: u32 = DETACHED_PROCESS;
+    // Start.exe must inherit the caller's stdio. Both CREATE_NO_WINDOW and
+    // DETACHED_PROCESS make it exit immediately without starting the sandboxed
+    // program; the launcher also has no console, so `inherit` only needs to be
+    // left at the default. We do NOT redirect stdout/stderr either — Sandboxie
+    // passes those handles to the sandboxed image and closing them breaks the
+    // handshake.
+    const FLAGS: u32 = 0;
 
     if !is_elevated() {
         let child = Command::new(start)
