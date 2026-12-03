@@ -1005,16 +1005,14 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
     // (steamwebhelper.exe) that inherit those handles, so the pipes stay open
     // for as long as Steam runs and `.output()` never returns. That is what
     // made the UI hang and made `Stop` appear to do nothing.
-    let spawn_result = Command::new(&start)
-        .arg(format!("/box:{name}"))
-        .arg(&main.steam_exe)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
-    match &spawn_result {
-        Ok(child) => tracing::info!("launch_in_box: Start.exe spawned pid={}", child.id()),
-        Err(e) => tracing::error!("launch_in_box: Start.exe spawn failed: {e}"),
-    }
-    spawn_result.map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
+    // Steam must be started with a non-elevated token; see spawn_start_exe.
+    spawn_start_exe(
+        &start,
+        &[
+            format!("/box:{name}"),
+            main.steam_exe.display().to_string(),
+        ],
+    )?;
 
     tracing::info!("launch_in_box: waiting for sandboxed steam.exe in box {name}");
 
@@ -1025,8 +1023,7 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
             "Sandboxie opened box '{name}' but no sandboxed steam.exe appeared. \
              Check Sandman is running and the box is enabled."
         )));
-    }
-    mark_launched(&name);
+    }    mark_launched(&name);
     // Steam is up. Move its UI window on-screen in the background so the hot
     // path returns immediately.
     let target = name.clone();
@@ -1040,6 +1037,140 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
 /// Wait until at least one `steam.exe` reports `box_name` as its sandbox.
 /// `process_box` may fail without elevation; in that case fall back to
 /// "a steam.exe started within the last two minutes".
+/// Start `Start.exe` with a *filtered* (non-elevated) token when we are running
+/// elevated.
+///
+/// Sandboxie's `Start.exe` fails to bring up a program in the box when the
+/// caller is running with a high-integrity token: the spawned image never
+/// initialises inside the sandbox and `Start.exe` waits for ever. Calling it
+/// unelevated works, which is the normal way users launch sandboxed apps.
+/// The launcher itself needs admin for other steps (creating boxes, reading
+/// the ini), so we drop the token for this single call instead.
+fn spawn_start_exe(start: &std::path::Path, args: &[String]) -> AppResult<()> {
+    use std::os::windows::process::CommandExt;
+
+    if !is_elevated() {
+        Command::new(start)
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
+        return Ok(());
+    }
+
+    match spawn_elevated_with_filtered_token(start, args) {
+        Ok(pid) => {
+            tracing::info!("launch_in_box: Start.exe spawned unelevated pid={pid}");
+            Ok(())
+        }
+        Err(e) => {
+            tracing::warn!("filtered-token launch failed ({e}); falling back to elevated");
+            Command::new(start)
+                .args(args)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
+            Ok(())
+        }
+    }
+}
+
+/// Duplicate our token, drop it to medium integrity, and create the process
+/// with it. Returns the new PID.
+fn spawn_elevated_with_filtered_token(
+    exe: &std::path::Path,
+    args: &[String],
+) -> Result<u32, String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{
+        CreateProcessWithTokenW, GetCurrentProcess, LOGON_WITH_PROFILE, OpenProcessToken,
+        PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW, STARTUPINFOW_FLAGS,
+    };
+
+    unsafe {
+        // Open our own token.
+        use windows::Win32::Security::{GetTokenInformation, TokenLinkedToken};
+        let mut self_tok = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut self_tok)
+            .map_err(|e| format!("OpenProcessToken: {e}"))?;
+
+        // Elevated tokens carry a linked (unelevated) token — the one the
+        // usual "run without admin" path would use.
+        let mut size = 0u32;
+        let _ = GetTokenInformation(self_tok, TokenLinkedToken, None, 0, &mut size);
+        let mut buf = vec![0u8; size.max(std::mem::size_of::<HANDLE>() as u32) as usize];
+        let ok = GetTokenInformation(
+            self_tok,
+            TokenLinkedToken,
+            Some(buf.as_mut_ptr() as *mut _),
+            size,
+            &mut size,
+        );
+        let _ = CloseHandle(self_tok);
+        if ok.is_err() {
+            return Err("no linked token (process is not elevated)".into());
+        }
+        let linked = *(buf.as_ptr() as *const HANDLE);
+
+        let mut primary = HANDLE::default();
+        DuplicateTokenEx(
+            linked,
+            // Only what is needed to create the process; TOKEN_ALL_ACCESS is
+            // rejected on a linked token.
+            windows::Win32::Security::TOKEN_DUPLICATE
+                | windows::Win32::Security::TOKEN_QUERY
+                | windows::Win32::Security::TOKEN_ASSIGN_PRIMARY
+                | windows::Win32::Security::TOKEN_ADJUST_DEFAULT
+                | windows::Win32::Security::TOKEN_ADJUST_SESSIONID,
+            None,
+            SecurityImpersonation,
+            TokenPrimary,
+            &mut primary,
+        )
+        .map_err(|e| format!("DuplicateTokenEx: {e}"))?;
+        let _ = CloseHandle(linked);
+
+        // Build the command line: "exe" arg1 arg2 ...
+        let mut cmdline = format!("\"{}\"", exe.display());
+        for a in args {
+            cmdline.push(' ');
+            if a.contains(' ') {
+                cmdline.push_str(&format!("\"{a}\""));
+            } else {
+                cmdline.push_str(a);
+            }
+        }
+        let mut wide: Vec<u16> = cmdline.encode_utf16().chain(std::iter::once(0)).collect();
+
+        let si = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            dwFlags: STARTUPINFOW_FLAGS(0),
+            ..Default::default()
+        };
+        let mut pi = PROCESS_INFORMATION::default();
+        let ok = CreateProcessWithTokenW(
+            primary,
+            LOGON_WITH_PROFILE,
+            windows::core::PCWSTR::null(),
+            windows::core::PWSTR(wide.as_mut_ptr()),
+            PROCESS_CREATION_FLAGS(CREATE_NO_WINDOW),
+            None,
+            windows::core::PCWSTR::null(),
+            &si,
+            &mut pi,
+        );
+        let _ = CloseHandle(primary);
+        ok.map_err(|e| format!("CreateProcessWithTokenW: {e}"))?;
+        let pid = pi.dwProcessId;
+        let _ = CloseHandle(pi.hProcess);
+        let _ = CloseHandle(pi.hThread);
+        Ok(pid)
+    }
+}
+
 fn wait_for_steam_in_box(box_name: &str, since: std::time::SystemTime) -> bool {
     const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
     const POLL: std::time::Duration = std::time::Duration::from_millis(500);
