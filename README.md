@@ -165,6 +165,58 @@ Removing an authenticator from the launcher removes its local copy; disabling St
 
 `<workspace>/backups/` retains up to 10 restore points, each containing `loginusers.vdf` and `AutoLoginUser`. Repeated identical states are skipped. Legacy pairs are migrated; unpaired and unrelated files are preserved. Rollback and cleanup are available in Settings.
 
+### Dependencies
+
+**If you are just using the app, you need none of this.** The portable build in Releases bundles everything, including the Sandboxie installer. Dependencies are only needed to build from source.
+
+**1. Node.js 20+** — https://nodejs.org/en/download (Windows Installer, x64). Verify with `node -v`.
+
+**2. Rust stable** — https://rustup.rs/ (run `rustup-init.exe`, choose the standard installation). If `static.rust-lang.org` is slow or blocked, point rustup at a mirror before installing:
+
+```powershell
+$env:RUSTUP_DIST_SERVER = "https://mirrors.ustc.edu.cn/rust-static"
+$env:RUSTUP_UPDATE_ROOT = "https://mirrors.ustc.edu.cn/rust-static/rustup"
+.\rustup-init.exe
+```
+
+If USTC is down, TUNA works too:
+
+```powershell
+$env:RUSTUP_DIST_SERVER = "https://mirrors.tuna.tsinghua.edu.cn/rustup"
+$env:RUSTUP_UPDATE_ROOT = "https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup"
+.\rustup-init.exe
+```
+
+Then create `%USERPROFILE%\.cargo\config.toml` so cargo uses a crate mirror:
+
+```toml
+[source.crates-io]
+replace-with = 'rsproxy-sparse'
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[net]
+git-fetch-with-cli = true
+```
+
+Verify with `rustc --version` (1.70 or newer).
+
+**3. MSVC C++ build tools** — https://visualstudio.microsoft.com/downloads/ (Community 2022). The **Desktop development with C++** workload is required; a default VS install is not enough and fails with `link.exe not found`. The standalone *Build Tools for Visual Studio* (bottom of the same page) works too and is much smaller.
+
+Verify:
+```powershell
+& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+  -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+  -property displayName
+```
+
+Before `npm ci`, switch the registry if npmjs.org is slow:
+
+```powershell
+npm config set registry https://registry.npmmirror.com
+```
+
 ### Build and verify
 
 Requirements: Windows 10/11 x64, Node.js 20+, Rust stable and MSVC Build Tools with **Desktop development with C++**.
@@ -229,6 +281,85 @@ Steam Shadow Launcher 把 Steam 账号切换、Sandboxie-Plus 多开和桌面 St
 从程序中移除令牌只删除本地副本；在 Steam 一侧停用 Steam Guard 需要到 Steam 操作。请妥善保管撤销码和 `.maFile` 备份。
 
 `<工作区>/backups/` 最多保留 10 个还原点，每个包含 `loginusers.vdf` 与 `AutoLoginUser`；完全相同的状态会跳过。旧格式成对备份会自动迁移，未配对与无关文件原样保留。撤销与清理在设置中。
+
+### 依赖软件怎么下载
+
+**如果你是普通用户，什么都不用装。** Release 里的便携包已包含全部内容（含 Sandboxie 安装程序），只有下面这些情况才需要依赖：
+
+| 你要做的事 | 需要什么 |
+|---|---|
+| 正常使用（切换 / 沙箱 / 2FA） | **无** —— 下载 Release 的两个文件即可 |
+| 自己从源码编译 | Node.js、Rust、MSVC 生成工具（见下） |
+
+#### 从源码编译的三样依赖
+
+**1. Node.js 20+**
+
+官网直连：https://nodejs.org/zh-cn/download —— 选 **Windows Installer (.msi) x64**，一路下一步。
+
+国内镜像（官网下载慢时用）：https://npmmirror.com/mirrors/node/ —— 挑 `v20.x.x` 或 `v22.x.x` 目录，下载 `node-vX.X.X-x64.msi`。
+
+装完在终端确认：`node -v` 应输出 `v20` 或更高。
+
+**2. Rust stable**
+
+官方安装器：https://rustup.rs/ —— 下载 `rustup-init.exe` 运行，按提示选 `1) Proceed with standard installation`。
+
+安装器本身要访问 `static.rust-lang.org`，国内经常很慢或失败。这种情况先设镜像再装：
+
+```powershell
+# 装 rustup 前先设环境变量，让安装器走中科大镜像
+$env:RUSTUP_DIST_SERVER = "https://mirrors.ustc.edu.cn/rust-static"
+$env:RUSTUP_UPDATE_ROOT = "https://mirrors.ustc.edu.cn/rust-static/rustup"
+.\rustup-init.exe
+```
+
+中科大镜像不通时换清华（两者都验证可用）：
+
+```powershell
+$env:RUSTUP_DIST_SERVER = "https://mirrors.tuna.tsinghua.edu.cn/rustup"
+$env:RUSTUP_UPDATE_ROOT = "https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup"
+.\rustup-init.exe
+```
+
+装完把 crates 源也换成镜像（否则 `cargo build` 拉依赖会卡住）—— 新建 `%USERPROFILE%\.cargo\config.toml`：
+
+```toml
+[source.crates-io]
+replace-with = 'rsproxy-sparse'
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[net]
+git-fetch-with-cli = true
+```
+
+确认：`rustc --version` 应输出 `1.70` 或更高。
+
+**3. MSVC 生成工具（「使用 C++ 的桌面开发」）**
+
+下载 **Visual Studio Community 2022**：https://visualstudio.microsoft.com/zh-hans/downloads/
+
+安装时**必须勾选**「使用 C++ 的桌面开发」（Desktop development with C++）工作负载 —— 只装默认的 VS 是不够的，缺 C++ 工具链会在编译时报 `link.exe not found`。
+
+> 不想装完整 VS 也可以用独立的 **Build Tools for Visual Studio**（同一页面底部「所有下载」→「用于 Visual Studio 的生成工具」），体积小很多，勾选同一个 C++ 工作负载即可。
+
+确认：
+```powershell
+& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+  -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+  -property displayName
+```
+有输出（如 `Visual Studio Community 2022`）即为装好。
+
+#### 编译前的一个准备
+
+`npm ci` 要访问 npm registry，国内建议先切镜像（只是本地配置，随时可改回）：
+
+```powershell
+npm config set registry https://registry.npmmirror.com
+```
 
 ### 从源码构建
 
