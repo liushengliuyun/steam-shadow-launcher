@@ -663,6 +663,25 @@ pub fn ensure_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) -> Ap
     }
     let main_dir = main.install_dir.display().to_string();
     config.text = crate::sandbox_config::isolate_steam(&config.text, &main_dir);
+
+    // Every Steam library folder must be writable from inside the box,
+    // otherwise games that live outside the client directory are downloaded
+    // *into* the sandbox (~65 GB was observed in one box) and the box becomes
+    // unusably slow to open. The client dir already has rules; add the rest.
+    let main_steamapps = main.install_dir.join("steamapps");
+    let mut library_rules = String::new();
+    for steamapps in crate::library::library_steamapps(main) {
+        if steamapps == main_steamapps {
+            continue;
+        }
+        let lib_s = steamapps.display().to_string();
+        library_rules.push_str(&format!("OpenFilePath={lib_s}\\*\n"));
+        library_rules.push_str(&format!("OpenFilePath={lib_s}\n"));
+    }
+    if !library_rules.is_empty() {
+        tracing::info!("ensure_box: extra library rules:\n{}", library_rules);
+    }
+
     let block = format!(
         "Enabled=y\n\
         BoxNameTitle=SS:{login}\n\
@@ -673,6 +692,7 @@ pub fn ensure_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) -> Ap
         {template_defaults}\
         OpenFilePath={main_dir}\\steamapps\\*\n\
         OpenFilePath={main_dir}\\steamapps\n\
+        {library_rules}\
         OpenIpcPath=\\RPC Control\\steam*\n\
         OpenWinClass=SDL_app\n\
         CopyLimitKb=1048576\n\
@@ -721,7 +741,6 @@ fn reload_config(info: &SandboxieInfo) -> AppResult<()> {
     std::thread::spawn(move || {
         let ok = Command::new(&start)
             .arg("/reload")
-            .creation_flags(CREATE_NO_WINDOW)
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
@@ -773,7 +792,6 @@ fn prepare_box_with_timeout(
         .arg(std::env::current_exe()?)
         .arg(format!("--prepare-sandbox={login}"))
         .arg(format!("--steam-dir={}", steam_dir.display()))
-        .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map_err(|e| AppError::Process(format!("prepare spawn failed: {e}")))?;
 
@@ -1018,12 +1036,38 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
 
     // Confirm Steam actually appeared instead of trusting Start.exe's exit code
     // (which it may never produce).
-    if !wait_for_steam_in_box(&name, launch_started) {
-        return Err(AppError::Process(format!(
-            "Sandboxie opened box '{name}' but no sandboxed steam.exe appeared. \
-             Check Sandman is running and the box is enabled."
-        )));
-    }    mark_launched(&name);
+    //
+    // Opening a box that was just terminated often fails silently the first
+    // time: Start.exe exits and nothing starts, then the very next attempt on
+    // the settled box works. Retry once after letting Sandboxie settle.
+    // First attempt: short wait. A failed open shows up almost immediately.
+    if !wait_for_steam_in_box_timeout(&name, launch_started, std::time::Duration::from_secs(12)) {
+        tracing::warn!("launch_in_box: first attempt did not start Steam; retrying once");
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let retry_at = std::time::SystemTime::now()
+            .checked_sub(std::time::Duration::from_secs(5))
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        spawn_start_exe(
+            &start,
+            &[
+                format!("/box:{name}"),
+                main.steam_exe.display().to_string(),
+            ],
+        )?;
+        let target2 = name.clone();
+        std::thread::spawn(move || {
+            tracing::info!("waiting for Steam window in box {}", target2);
+            bring_boxed_window_on_screen(retry_at);
+        });
+        if !wait_for_steam_in_box(&name, retry_at) {
+            return Err(AppError::Process(format!(
+                "Sandboxie opened box '{name}' but no sandboxed steam.exe appeared after two attempts. \
+                 Check Sandman is running and the box is enabled."
+            )));
+        }
+    }
+
+    mark_launched(&name);
     // Steam is up. Move its UI window on-screen in the background so the hot
     // path returns immediately.
     let target = name.clone();
@@ -1049,145 +1093,41 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
 fn spawn_start_exe(start: &std::path::Path, args: &[String]) -> AppResult<()> {
     use std::os::windows::process::CommandExt;
 
-    // NOTE: do not pass CREATE_NO_WINDOW here. The launcher is a GUI process
-    // with no console; giving Start.exe a hidden console makes Sandboxie's
-    // handshake stall (Start.exe ends up in Wait/UserRequest with a single
-    // thread and the sandboxed image never starts). DETACHED_PROCESS is the
-    // right flag for a GUI parent.
-    // Start.exe must inherit the caller's stdio. Both CREATE_NO_WINDOW and
-    // DETACHED_PROCESS make it exit immediately without starting the sandboxed
-    // program; the launcher also has no console, so `inherit` only needs to be
-    // left at the default. We do NOT redirect stdout/stderr either — Sandboxie
-    // passes those handles to the sandboxed image and closing them breaks the
-    // handshake.
-    const FLAGS: u32 = 0;
-
-    if !is_elevated() {
-        let child = Command::new(start)
-            .args(args)
-            .creation_flags(FLAGS)
-            .spawn()
-            .map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
-        tracing::info!("launch_in_box: Start.exe spawned (non-elevated) pid={}", child.id());
-        return Ok(());
-    }
-
-    match spawn_elevated_with_filtered_token(start, args) {
-        Ok(pid) => {
-            tracing::info!("launch_in_box: Start.exe spawned unelevated pid={pid}");
-            Ok(())
-        }
-        Err(e) => {
-            tracing::warn!("filtered-token launch failed ({e}); falling back to elevated");
-            let child = Command::new(start)
-                .args(args)
-                .creation_flags(FLAGS)
-                .spawn()
-                .map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
-            tracing::info!("launch_in_box: Start.exe spawned elevated pid={}", child.id());
-            Ok(())
-        }
-    }
+    // Sandboxed Steam is started exactly the way a terminal would do it: a
+    // plain spawn, no console flags, no redirection. Every variation tried
+    // earlier (CREATE_NO_WINDOW, DETACHED_PROCESS, no flags, cmd.exe /c start)
+    // made Start.exe return without bringing up the sandboxed program on this
+    // machine, while a plain spawn from any parent works.
+    tracing::info!(
+        "spawn_start_exe: exe='{}' args={:?} elevated={}",
+        start.display(),
+        args,
+        is_elevated()
+    );
+    let child = Command::new(start)
+        .args(args)
+        .creation_flags(0)
+        .spawn()
+        .map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
+    tracing::info!("spawn_start_exe: spawned pid={}", child.id());
+    Ok(())
 }
 
-/// Duplicate our token, drop it to medium integrity, and create the process
-/// with it. Returns the new PID.
-fn spawn_elevated_with_filtered_token(
-    exe: &std::path::Path,
-    args: &[String],
-) -> Result<u32, String> {
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::Security::{
-        DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_QUERY,
-    };
-    use windows::Win32::System::Threading::{
-        CreateProcessWithTokenW, GetCurrentProcess, LOGON_WITH_PROFILE, OpenProcessToken,
-        PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW, STARTUPINFOW_FLAGS,
-    };
-
-    unsafe {
-        // Open our own token.
-        use windows::Win32::Security::{GetTokenInformation, TokenLinkedToken};
-        let mut self_tok = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut self_tok)
-            .map_err(|e| format!("OpenProcessToken: {e}"))?;
-
-        // Elevated tokens carry a linked (unelevated) token — the one the
-        // usual "run without admin" path would use.
-        let mut size = 0u32;
-        let _ = GetTokenInformation(self_tok, TokenLinkedToken, None, 0, &mut size);
-        let mut buf = vec![0u8; size.max(std::mem::size_of::<HANDLE>() as u32) as usize];
-        let ok = GetTokenInformation(
-            self_tok,
-            TokenLinkedToken,
-            Some(buf.as_mut_ptr() as *mut _),
-            size,
-            &mut size,
-        );
-        let _ = CloseHandle(self_tok);
-        if ok.is_err() {
-            return Err("no linked token (process is not elevated)".into());
-        }
-        let linked = *(buf.as_ptr() as *const HANDLE);
-
-        let mut primary = HANDLE::default();
-        DuplicateTokenEx(
-            linked,
-            // Only what is needed to create the process; TOKEN_ALL_ACCESS is
-            // rejected on a linked token.
-            windows::Win32::Security::TOKEN_DUPLICATE
-                | windows::Win32::Security::TOKEN_QUERY
-                | windows::Win32::Security::TOKEN_ASSIGN_PRIMARY
-                | windows::Win32::Security::TOKEN_ADJUST_DEFAULT
-                | windows::Win32::Security::TOKEN_ADJUST_SESSIONID,
-            None,
-            SecurityImpersonation,
-            TokenPrimary,
-            &mut primary,
-        )
-        .map_err(|e| format!("DuplicateTokenEx: {e}"))?;
-        let _ = CloseHandle(linked);
-
-        // Build the command line: "exe" arg1 arg2 ...
-        let mut cmdline = format!("\"{}\"", exe.display());
-        for a in args {
-            cmdline.push(' ');
-            if a.contains(' ') {
-                cmdline.push_str(&format!("\"{a}\""));
-            } else {
-                cmdline.push_str(a);
-            }
-        }
-        let mut wide: Vec<u16> = cmdline.encode_utf16().chain(std::iter::once(0)).collect();
-
-        let si = STARTUPINFOW {
-            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
-            dwFlags: STARTUPINFOW_FLAGS(0),
-            ..Default::default()
-        };
-        let mut pi = PROCESS_INFORMATION::default();
-        let ok = CreateProcessWithTokenW(
-            primary,
-            LOGON_WITH_PROFILE,
-            windows::core::PCWSTR::null(),
-            windows::core::PWSTR(wide.as_mut_ptr()),
-            PROCESS_CREATION_FLAGS(CREATE_NO_WINDOW),
-            None,
-            windows::core::PCWSTR::null(),
-            &si,
-            &mut pi,
-        );
-        let _ = CloseHandle(primary);
-        ok.map_err(|e| format!("CreateProcessWithTokenW: {e}"))?;
-        let pid = pi.dwProcessId;
-        let _ = CloseHandle(pi.hProcess);
-        let _ = CloseHandle(pi.hThread);
-        Ok(pid)
-    }
-}
 
 fn wait_for_steam_in_box(box_name: &str, since: std::time::SystemTime) -> bool {
-    const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+    wait_for_steam_in_box_timeout(box_name, since, std::time::Duration::from_secs(45))
+}
+
+/// Same as `wait_for_steam_in_box` with an explicit deadline. The first
+/// attempt uses a short one: a Start.exe that never opens the box shows up as
+/// "no new steam.exe" almost immediately, and waiting the full timeout before
+/// retrying just leaves the user staring at a spinner.
+fn wait_for_steam_in_box_timeout(
+    box_name: &str,
+    since: std::time::SystemTime,
+    max_wait: std::time::Duration,
+) -> bool {
+    let max_wait = max_wait;
     const POLL: std::time::Duration = std::time::Duration::from_millis(500);
     let started = std::time::Instant::now();
 
@@ -1209,7 +1149,7 @@ fn wait_for_steam_in_box(box_name: &str, since: std::time::SystemTime) -> bool {
         );
     }
 
-    while started.elapsed() < MAX_WAIT {
+    while started.elapsed() < max_wait {
         let procs = crate::steam_process::find_steam_processes();
         for p in &procs {
             // Ignore instances that predate this launch.
@@ -1242,7 +1182,7 @@ fn wait_for_steam_in_box(box_name: &str, since: std::time::SystemTime) -> bool {
     tracing::warn!(
         "wait_for_steam_in_box: no NEW steam.exe in '{}' after {:?}",
         box_name,
-        MAX_WAIT
+        max_wait
     );
     false
 }
@@ -1412,7 +1352,6 @@ pub fn stop_box(info: &SandboxieInfo, login: &str) -> AppResult<()> {
         .arg(format!("/box:{name}"))
         .arg(&main.steam_exe)
         .arg("-shutdown")
-        .creation_flags(CREATE_NO_WINDOW)
         .spawn();
 
     for _ in 0..30 {
@@ -1437,10 +1376,12 @@ pub fn stop_box(info: &SandboxieInfo, login: &str) -> AppResult<()> {
         terminate_pids(&pids);
     }
     // Also ask Sandboxie itself, in case some processes are not visible to us.
+    // No creation flags: Start.exe needs our stdio handles or it exits without
+    // doing anything (which is what produced '服务器终结点无法关闭' and the
+    // stuck single-threaded Start.exe zombies that then blocked the next launch).
     let _ = Command::new(&start)
         .arg(format!("/box:{name}"))
         .arg("/terminate")
-        .creation_flags(CREATE_NO_WINDOW)
         .spawn();
 
     // Wait for the box to actually drain, then report honestly.
@@ -1499,7 +1440,6 @@ pub fn spawn_applaunch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login:
             .arg(&steam)
             .arg("-applaunch")
             .arg(appid.to_string())
-            .creation_flags(CREATE_NO_WINDOW)
             .status();
     });
 }
@@ -1510,7 +1450,6 @@ pub fn remove_box(info: &SandboxieInfo, login: &str) -> AppResult<()> {
         let _ = Command::new(start)
             .arg(format!("/box:{name}"))
             .arg("delete_sandbox_silent")
-            .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
     if let Some(ini) = ini_path(info) {
