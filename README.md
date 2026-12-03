@@ -196,7 +196,7 @@ Built with Tauri, React, Vite and Zustand; Sandboxie-Plus provides the external 
 
 Steam Shadow Launcher 把 Steam 账号切换、Sandboxie-Plus 多开和桌面 Steam 令牌合到一个窗口里。深色界面配绿色点缀、自带像素字体、半透明面板和可调背景粒子。界面语言：简体中文 / English / Русский（首次启动按系统语言自动选择）。
 
-> 只想直接用？见 [从零开始使用](docs/QUICKSTART-zh.md)：双击哪个文件、哪些事不能做，一页讲完。
+> 只想直接用？见 [从零开始使用](docs/QUICKSTART-zh.md)：下载哪两个文件、哪些事不能做、界面上每个按钮干什么，一页讲完。
 
 ### 功能
 
