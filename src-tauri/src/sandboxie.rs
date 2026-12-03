@@ -1049,12 +1049,20 @@ pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) ->
 fn spawn_start_exe(start: &std::path::Path, args: &[String]) -> AppResult<()> {
     use std::os::windows::process::CommandExt;
 
+    // NOTE: do not pass CREATE_NO_WINDOW here. The launcher is a GUI process
+    // with no console; giving Start.exe a hidden console makes Sandboxie's
+    // handshake stall (Start.exe ends up in Wait/UserRequest with a single
+    // thread and the sandboxed image never starts). DETACHED_PROCESS is the
+    // right flag for a GUI parent.
+    const FLAGS: u32 = DETACHED_PROCESS;
+
     if !is_elevated() {
-        Command::new(start)
+        let child = Command::new(start)
             .args(args)
-            .creation_flags(CREATE_NO_WINDOW)
+            .creation_flags(FLAGS)
             .spawn()
             .map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
+        tracing::info!("launch_in_box: Start.exe spawned (non-elevated) pid={}", child.id());
         return Ok(());
     }
 
@@ -1065,11 +1073,12 @@ fn spawn_start_exe(start: &std::path::Path, args: &[String]) -> AppResult<()> {
         }
         Err(e) => {
             tracing::warn!("filtered-token launch failed ({e}); falling back to elevated");
-            Command::new(start)
+            let child = Command::new(start)
                 .args(args)
-                .creation_flags(CREATE_NO_WINDOW)
+                .creation_flags(FLAGS)
                 .spawn()
                 .map_err(|e| AppError::Process(format!("Sandboxie Start.exe spawn: {e}")))?;
+            tracing::info!("launch_in_box: Start.exe spawned elevated pid={}", child.id());
             Ok(())
         }
     }
@@ -1175,55 +1184,59 @@ fn wait_for_steam_in_box(box_name: &str, since: std::time::SystemTime) -> bool {
     const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
     const POLL: std::time::Duration = std::time::Duration::from_millis(500);
     let started = std::time::Instant::now();
+
+    // If we cannot query box membership at all, fall back to "a steam.exe
+    // started after `since` is running". Decide this ONCE up front rather than
+    // per iteration: a host Steam that happens to be running must never satisfy
+    // the check.
+    let can_query = {
+        let procs = crate::steam_process::find_steam_processes();
+        procs.is_empty()
+            || procs
+                .iter()
+                .any(|p| crate::sandboxie::process_box(p.pid).is_ok())
+    };
+    if !can_query {
+        tracing::warn!(
+            "wait_for_steam_in_box: cannot query sandbox membership; \
+             using process-age heuristic"
+        );
+    }
+
     while started.elapsed() < MAX_WAIT {
         let procs = crate::steam_process::find_steam_processes();
-        let mut found = false;
-        // Only treat "no processes at all" as the no-privilege case; a running
-        // host Steam must not satisfy the check.
-        let mut all_queries_failed = !procs.is_empty();
         for p in &procs {
-            // Ignore instances that predate this launch: an already-running
-            // sandboxed Steam from an earlier session must not make a failed
-            // launch look successful.
+            // Ignore instances that predate this launch.
             if !crate::steam_process::process_is_newer_than(p.pid, since) {
                 continue;
             }
-            match crate::sandboxie::process_box(p.pid) {
-                Ok(Some(b)) => {
-                    all_queries_failed = false;
+            if can_query {
+                if let Ok(Some(b)) = crate::sandboxie::process_box(p.pid) {
                     if b.eq_ignore_ascii_case(box_name) {
                         tracing::info!(
                             "wait_for_steam_in_box: new pid {} is in box {}",
                             p.pid,
                             box_name
                         );
-                        found = true;
-                        break;
+                        return true;
                     }
                 }
-                Ok(None) => {
-                    all_queries_failed = false;
-                }
-                Err(_) => {}
+                continue;
             }
-        }
-        if found {
-            return true;
-        }
-        if all_queries_failed {
-            tracing::warn!(
-                "wait_for_steam_in_box: cannot query sandbox membership; \
-                 accepting any new steam.exe"
+            // Age-based fallback: a `steam.exe` created after we started the
+            // launch is ours.
+            tracing::info!(
+                "wait_for_steam_in_box: new steam.exe pid {} (box unknown)",
+                p.pid
             );
             return true;
         }
         std::thread::sleep(POLL);
     }
     tracing::warn!(
-        "wait_for_steam_in_box: no NEW sandboxed steam.exe in '{}' after {:?} (saw {} steam.exe total)",
+        "wait_for_steam_in_box: no NEW steam.exe in '{}' after {:?}",
         box_name,
-        MAX_WAIT,
-        crate::steam_process::find_steam_processes().len()
+        MAX_WAIT
     );
     false
 }
