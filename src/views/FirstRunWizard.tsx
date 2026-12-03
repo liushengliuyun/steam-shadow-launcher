@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, pickFolder, pickFile } from "../api/tauri";
 import { useApp } from "../state/store";
 import { useI18n } from "../i18n";
+import { SandboxieInstallModal } from "../components/SandboxieInstallModal";
 
 const ASCII = String.raw` ___ _  _   _   ___  _____      __
 / __| || | /_\ |   \/ _ \ \    / /
@@ -9,24 +10,22 @@ const ASCII = String.raw` ___ _  _   _   ___  _____      __
 |___/_||_/_/ \_\___/ \___/ \_/\_/`;
 
 export function FirstRunWizard() {
-  const { settings, mainSteam, mainSteamError } = useApp();
+  const { settings, mainSteam, mainSteamError, sbStatus } = useApp();
   const { t } = useI18n();
-  const [workspace, setWorkspace] = useState<string | null>(null);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [workspace, setWorkspace] = useState<string | null>(settings?.workspace ?? null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
-      if (settings?.workspace) {
-        setWorkspace(settings.workspace);
-      } else {
-        try {
-          const def = await api.defaultWorkspace();
-          if (def) setWorkspace(def);
-        } catch {}
-      }
+      if (workspace) return;
+      try {
+        const def = await api.defaultWorkspace();
+        if (def) setWorkspace(def);
+      } catch {}
     })();
-  }, [settings]);
+  }, []);
 
   const pickWorkspace = async () => {
     const p = await pickFolder(t("wizard.pickFolder"));
@@ -72,6 +71,46 @@ export function FirstRunWizard() {
   return (
     <div className="wizard">
       <pre className="ascii">{ASCII}</pre>
+
+      <div className="step">
+        <h3>{t("wizard.step0")}</h3>
+        <div className="hint" style={{ marginBottom: 4 }}>
+          <b>{t("wizard.prereqSandboxie")}</b>
+          <br />
+          {t("wizard.prereqSandboxieHint")}
+        </div>
+        <div className="flex" style={{ alignItems: "center", gap: 6, marginBottom: 6 }}>
+          <span
+            style={{
+              fontSize: 10,
+              padding: "1px 6px",
+              border: "1px solid currentColor",
+              color: sbStatus === "ready" ? "var(--accent)" : "#ffb84d",
+            }}
+          >
+            {sbStatus === "unknown"
+              ? t("common.loading")
+              : sbStatus === "ready"
+              ? t("wizard.sandboxieInstalled")
+              : t("wizard.sandboxieMissing")}
+          </span>
+          {sbStatus !== "ready" && (
+            <button className="xs" onClick={() => setInstallOpen(true)}>
+              {t("wizard.installSandboxieNow")}
+            </button>
+          )}
+        </div>
+        <div className="hint" style={{ borderLeft: "2px solid #ffb84d", paddingLeft: 6 }}>
+          <b>{t("wizard.prereqNoAdmin")}</b>
+          <br />
+          {t("wizard.prereqNoAdminHint")}
+        </div>
+        <div className="hint" style={{ marginTop: 6, opacity: 0.75 }}>
+          <b>{t("wizard.prereqSwitchOk")}</b>
+          <br />
+          {t("wizard.prereqSwitchOkHint")}
+        </div>
+      </div>
 
       <div className="step">
         <h3>{t("wizard.step1")}</h3>
@@ -144,6 +183,15 @@ export function FirstRunWizard() {
           {busy ? t("wizard.saving") : t("wizard.start")}
         </button>
       </div>
+
+      <SandboxieInstallModal
+        open={installOpen}
+        onClose={() => setInstallOpen(false)}
+        onInstalled={async () => {
+          setInstallOpen(false);
+          await useApp.getState().refreshSandboxie();
+        }}
+      />
     </div>
   );
 }

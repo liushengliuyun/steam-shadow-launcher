@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useI18n } from "../i18n";
 import { useApp } from "../state/store";
-import { Spinner } from "./Spinner";
 import {
   api,
   SANDBOXIE_PROGRESS_EVENT,
@@ -20,23 +19,26 @@ const fmtMB = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
 export function SandboxieInstallModal({ open, onClose, onInstalled }: Props) {
   const { t } = useI18n();
   const downloadAndInstall = useApp((s) => s.downloadAndInstallSandboxie);
-  const [stage, setStage] = useState<
-    "checkingAdmin" | "needAdmin" | "confirm" | "running" | "done" | "failed"
-  >("checkingAdmin");
+  const [stage, setStage] = useState<"confirm" | "running" | "done" | "failed">("confirm");
   const [progress, setProgress] = useState<SandboxieDownloadProgress | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [source, setSource] = useState<"bundled" | "download" | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setStage("checkingAdmin");
+    // Installing does NOT require the launcher itself to run elevated: the
+    // installer is launched through a UAC prompt (`ShellExecute runas`), so the
+    // launcher process stays unelevated. That matters because an elevated
+    // launcher makes Sandboxie's Start.exe hang later on.
+    setStage("confirm");
     setProgress(null);
     setErrMsg(null);
     (async () => {
       try {
-        const elevated = await api.isElevated();
-        setStage(elevated ? "confirm" : "needAdmin");
+        const src = await api.sandboxieInstallerSource();
+        setSource(src.kind);
       } catch {
-        setStage("confirm");
+        setSource(null);
       }
     })();
   }, [open]);
@@ -120,40 +122,16 @@ export function SandboxieInstallModal({ open, onClose, onInstalled }: Props) {
     <div className="modal-overlay">
       <div className="modal">
         <h2>{t("sb.install.confirmTitle")}</h2>
-        {stage === "checkingAdmin" && (
-          <div className="sub" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <Spinner size="sm" inline /> {t("common.loading")}
-          </div>
-        )}
-        {stage === "needAdmin" && (
-          <>
-            <div className="sub" style={{ marginBottom: 8 }}>
-              {t("sb.install.needAdmin")}
-            </div>
-            <div className="buttons">
-              <button className="ghost" onClick={onClose}>
-                {t("common.cancel")}
-              </button>
-              <button
-                className="primary"
-                onClick={async () => {
-                  try {
-                    await api.relaunchAsAdmin();
-                  } catch (e: any) {
-                    setErrMsg(String(e));
-                    setStage("failed");
-                  }
-                }}
-              >
-                {t("sb.install.relaunch")}
-              </button>
-            </div>
-          </>
-        )}
         {stage === "confirm" && (
           <>
             <div className="sub" style={{ marginBottom: 8 }}>
               {t("sb.install.confirmBody")}
+            </div>
+            <div className="sub" style={{ marginBottom: 8, opacity: 0.8 }}>
+              {source === "bundled" ? t("sb.install.bundled") : t("sb.install.remote")}
+              {source === "download" && (
+                <div style={{ marginTop: 2, fontSize: 10 }}>{t("sb.install.mirrorHint")}</div>
+              )}
             </div>
             <div className="buttons">
               <button className="ghost" onClick={onClose}>
@@ -170,6 +148,9 @@ export function SandboxieInstallModal({ open, onClose, onInstalled }: Props) {
           <>
             <div className="sub" style={{ marginBottom: 8, color: "var(--ok)" }}>
               {t("sb.install.done")}
+            </div>
+            <div className="sub" style={{ marginBottom: 8, opacity: 0.8 }}>
+              {t("sb.install.restartNormally")}
             </div>
             <div className="buttons">
               <button className="primary" onClick={onClose}>

@@ -302,6 +302,10 @@ export const api = {
   detectSandboxie: () => invoke<SandboxieInfo>("detect_sandboxie"),
   installSandboxie: (installerPath: string) =>
     invoke<SandboxieInfo>("install_sandboxie", { installerPath }),
+  sandboxieInstallerSource: () =>
+    invoke<{ kind: "bundled" | "download"; name: string | null; path: string | null }>(
+      "sandboxie_installer_source",
+    ),
   downloadAndInstallSandboxie: () =>
     invoke<SandboxieInfo>("download_and_install_sandboxie"),
   listRunningGames: () => invoke<RunningGame[]>("list_running_games"),
@@ -309,8 +313,6 @@ export const api = {
   closeWindow: () => invoke<void>("close_window"),
   minimizeWindow: () => invoke<void>("minimize_window"),
   startDrag: () => invoke<void>("start_drag"),
-  isElevated: () => invoke<boolean>("is_elevated"),
-  relaunchAsAdmin: () => invoke<void>("relaunch_as_admin"),
   setAccountFavorite: (login: string, value: boolean) =>
     invoke<void>("set_account_favorite", { login, value }),
   refreshAccountAvatar: (login: string) =>
