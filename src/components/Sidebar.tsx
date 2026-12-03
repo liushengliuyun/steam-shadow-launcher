@@ -1,5 +1,5 @@
 import { useApp } from "../state/store";
-import { useI18n, type Lang } from "../i18n";
+import { useI18n, LANGS, LANG_LABELS, type Lang } from "../i18n";
 import { api } from "../api/tauri";
 import { Icon } from "./Icon";
 import type { Route } from "../App";
@@ -47,14 +47,14 @@ export function Sidebar({ view, setView, toggleLog }: Props) {
       <div className="sb-section sidebar-bottom">
         <div className={`sb-status sb-status-${sbStatus}`}><span className="state-dot" />{sbBadge}</div>
         <div className="lang-toggle">
-          <button
-            className={`xs ${lang === "ru" ? "active" : ""}`}
-            onClick={() => changeLanguage("ru")}
-          >RU</button>
-          <button
-            className={`xs ${lang === "en" ? "active" : ""}`}
-            onClick={() => changeLanguage("en")}
-          >EN</button>
+          {LANGS.map((l) => (
+            <button
+              key={l}
+              className={`xs ${lang === l ? "active" : ""}`}
+              onClick={() => changeLanguage(l)}
+              title={LANG_LABELS[l].title}
+            >{LANG_LABELS[l].short}</button>
+          ))}
         </div>
         <button className="sb-link" onClick={toggleLog}>
           ▤ {t("sb.log")}

@@ -147,9 +147,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (settings?.language && settings.language !== lang) {
-      setLang(settings.language as Lang);
-    }
+    const raw = settings?.language;
+    if (!raw) return;
+    const l = raw.toLowerCase();
+    const next: Lang = l.startsWith("zh") ? "zh" : l.startsWith("ru") ? "ru" : "en";
+    if (next !== lang) setLang(next);
   }, [settings?.language]);
 
   // Align refreshes with expiration, independently of when the view mounted.

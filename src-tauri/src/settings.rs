@@ -44,7 +44,7 @@ fn default_version() -> u32 {
 }
 
 fn default_lang() -> String {
-    "ru".to_string()
+    crate::locale::detect_os_lang()
 }
 
 fn default_mode() -> String {

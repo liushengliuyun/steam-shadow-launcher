@@ -281,12 +281,20 @@ input:focus { border-color: var(--accent-dim); }
 }
 .sb-tab .sb-badge { margin-left: 6px; }
 
-.lang-toggle { display: inline-flex; gap: 0; }
+/* Sidebar footer: Sandboxie state, language switch, log link. */
+.sidebar-bottom { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+
+.lang-toggle { display: flex; gap: 4px; }
 .lang-toggle button {
-  padding: 2px 5px;
-  font-size: 9px;
-  border-radius: 0;
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 11px;
+  line-height: 16px;
+  border-radius: 4px;
+  /* A CJK label must not wrap into two vertical glyphs when the sidebar is
+     narrow — one row, always. */
+  white-space: nowrap;
 }
 .lang-toggle button.active {
   background: var(--accent-dim);

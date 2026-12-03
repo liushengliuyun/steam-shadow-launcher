@@ -1,8 +1,19 @@
 import { create } from "zustand";
+import { ZH } from "./i18n.zh";
 
-export type Lang = "ru" | "en";
+export type Lang = "ru" | "en" | "zh";
 
-type Dict = Record<string, string>;
+export type Dict = Record<string, string>;
+
+// Language switcher order: the two CJK/Latin labels first because "中文" is
+// the only one a Chinese user can read before switching.
+export const LANGS: Lang[] = ["zh", "en", "ru"];
+
+export const LANG_LABELS: Record<Lang, { short: string; title: string }> = {
+  zh: { short: "中文", title: "简体中文" },
+  en: { short: "EN", title: "English" },
+  ru: { short: "RU", title: "Русский" },
+};
 
 const RU: Dict = {
   "design.allowed": "Подтверждено: {count}",
@@ -119,6 +130,19 @@ const RU: Dict = {
   // wizard
   "wizard.title": "Первый запуск",
   "wizard.welcome": "Настроим теневой Steam.",
+  "wizard.step0": "0 // Перед началом",
+  "wizard.prereqSandboxie": "Для режима песочницы нужен Sandboxie-Plus",
+  "wizard.prereqSandboxieHint":
+    "Установщик идёт в комплекте со сборкой, поэтому установка работает без интернета. Если его нет, приложение скачает установщик с официального релиза на GitHub.",
+  "wizard.prereqNoAdmin": "НЕ запускайте лаунчер от имени администратора",
+  "wizard.prereqNoAdminHint":
+    "Запускайте обычным двойным щелчком, а не через «Запуск от имени администратора». У лаунчера с повышенными правами Start.exe из Sandboxie зависает, и песочница не стартует. Права администратора запрашиваются отдельно и всего один раз — при создании первой песочницы.",
+  "wizard.prereqSwitchOk": "Только для режима Switch песочница не нужна",
+  "wizard.prereqSwitchOkHint":
+    "Switch перезапускает тот же Steam под другим аккаунтом, поэтому играть можно только на одном аккаунте сразу.",
+  "wizard.sandboxieInstalled": "Sandboxie установлен",
+  "wizard.sandboxieMissing": "Sandboxie не установлен",
+  "wizard.installSandboxieNow": "Установить Sandboxie",
   "wizard.step1": "1 // Поиск Steam",
   "wizard.step2": "2 // Папка данных",
   "wizard.step3": "3 // Подтверждение",
@@ -226,12 +250,12 @@ const RU: Dict = {
   "sb.install.failed": "ошибка установки",
   "sb.install.retry": "повторить",
   "sb.install.downloaded": "{mb} / {total} MB",
-  "sb.install.needAdmin":
-    "Для установки Sandboxie нужны права администратора. Перезапустить лаунчер от имени администратора?",
-  "sb.install.relaunch": "ПЕРЕЗАПУСТИТЬ ОТ АДМИНА",
-  "sb.launch.needAdmin":
-    "Для запуска через Sandboxie нужны права администратора. Перезапустить лаунчер от имени администратора?",
-  "sb.launch.cancel": "ОТМЕНА",
+  "sb.install.bundled": "Используется установщик из комплекта — загрузка не нужна.",
+  "sb.install.remote": "Установщик не входит в сборку — скачиваем с github.com (с зеркалами).",
+  "sb.install.mirrorHint":
+    "Если загрузка не удалась, положите Sandboxie-Plus-x64-*.exe рядом с лаунчером и повторите.",
+  "sb.install.restartNormally":
+    "После установки закройте это окно и запустите лаунчер обычным способом — НЕ от имени администратора.",
   "card.fav.add": "В избранное",
   "card.fav.remove": "Убрать из избранного",
   "card.launchCount": "Запусков:",
@@ -261,11 +285,6 @@ const RU: Dict = {
   "main.refreshing": "обновляем…",
   "main.launchTriggered": "Запуск {login}…",
   "sandbox.stopped": "Песочница остановлена: {login}",
-  "admin.restartTitle": "ТРЕБУЮТСЯ ПРАВА",
-  "admin.restartBody":
-    "Запуск в режиме SANDBOX требует прав администратора.\nПриложение сейчас перезапустится с запросом UAC.",
-  "admin.cancel": "Отмена",
-  "admin.continue": "Перезапустить",
   "wizard.steamNotFound":
     "Steam не найден на этом ПК. Установите Steam с официального сайта и перезапустите лаунчер.",
   "wizard.installSteam": "Установить Steam ↗",
@@ -613,6 +632,19 @@ const EN: Dict = {
     "Parallel sandbox. Runs a second Steam inside Sandboxie-Plus. Play on main and shadow accounts simultaneously. EAC/BattlEye-protected games may refuse to launch.",
   "wizard.title": "First run",
   "wizard.welcome": "Let's wire up your shadow Steam.",
+  "wizard.step0": "0 // Before you start",
+  "wizard.prereqSandboxie": "Sandbox mode needs Sandboxie-Plus",
+  "wizard.prereqSandboxieHint":
+    "The installer ships with this build, so installing works offline. If it is missing, the app downloads it from the official GitHub release instead.",
+  "wizard.prereqNoAdmin": "Do NOT run this launcher as administrator",
+  "wizard.prereqNoAdminHint":
+    "Start it by double-clicking, not with \"Run as administrator\". An elevated launcher makes Sandboxie's Start.exe hang, so the sandbox never starts. Administrator rights are requested separately, and only once, when the first sandbox is created.",
+  "wizard.prereqSwitchOk": "Switch mode alone does not need Sandboxie",
+  "wizard.prereqSwitchOkHint":
+    "Switch restarts the same Steam under another account, so only one account plays at a time.",
+  "wizard.sandboxieInstalled": "Sandboxie installed",
+  "wizard.sandboxieMissing": "Sandboxie not installed",
+  "wizard.installSandboxieNow": "Install Sandboxie now",
   "wizard.step1": "1 // Detect Steam",
   "wizard.step2": "2 // Workspace folder",
   "wizard.step3": "3 // Confirm",
@@ -711,12 +743,12 @@ const EN: Dict = {
   "sb.install.failed": "install failed",
   "sb.install.retry": "retry",
   "sb.install.downloaded": "{mb} / {total} MB",
-  "sb.install.needAdmin":
-    "Sandboxie installation requires administrator rights. Relaunch as admin?",
-  "sb.install.relaunch": "RELAUNCH AS ADMIN",
-  "sb.launch.needAdmin":
-    "Launching via Sandboxie requires administrator rights. Relaunch as admin?",
-  "sb.launch.cancel": "CANCEL",
+  "sb.install.bundled": "Using the installer shipped with this build — no download needed.",
+  "sb.install.remote": "Installer not bundled — downloading from github.com (with mirrors).",
+  "sb.install.mirrorHint":
+    "If the download fails, place Sandboxie-Plus-x64-*.exe next to the launcher and retry.",
+  "sb.install.restartNormally":
+    "After installing, close this window and restart the launcher normally — do NOT keep running it as administrator.",
   "card.fav.add": "Add to favorites",
   "card.fav.remove": "Remove from favorites",
   "card.launchCount": "Launches:",
@@ -746,11 +778,6 @@ const EN: Dict = {
   "main.refreshing": "refreshing…",
   "main.launchTriggered": "Launching {login}…",
   "sandbox.stopped": "Sandbox stopped: {login}",
-  "admin.restartTitle": "ADMIN REQUIRED",
-  "admin.restartBody":
-    "SANDBOX mode requires administrator rights.\nThe launcher will now relaunch with an UAC prompt.",
-  "admin.cancel": "Cancel",
-  "admin.continue": "Relaunch",
   "wizard.steamNotFound":
     "Steam was not detected on this PC. Install Steam from the official website and relaunch.",
   "wizard.installSteam": "Install Steam ↗",
@@ -987,7 +1014,7 @@ const EN: Dict = {
   "auth.add.success": "Authenticator attached ✓",
 };
 
-const DICTS: Record<Lang, Dict> = { ru: RU, en: EN };
+const DICTS: Record<Lang, Dict> = { ru: RU, en: EN, zh: ZH };
 
 interface I18nState {
   lang: Lang;
@@ -995,14 +1022,32 @@ interface I18nState {
   t(key: string, vars?: Record<string, string | number>): string;
 }
 
+/** Best-effort language from the OS/browser locale, used before settings load. */
+export function detectLang(): Lang {
+  const tags = [
+    ...(typeof navigator !== "undefined" ? navigator.languages ?? [] : []),
+    typeof navigator !== "undefined" ? navigator.language : "",
+  ]
+    .filter(Boolean)
+    .map((s) => s.toLowerCase());
+  for (const tag of tags) {
+    if (tag.startsWith("zh")) return "zh";
+    if (tag.startsWith("ru")) return "ru";
+    if (tag.startsWith("en")) return "en";
+  }
+  return "en";
+}
+
 export const useI18n = create<I18nState>((set, get) => ({
-  lang: "ru",
+  lang: detectLang(),
   setLang(l) {
     set({ lang: l });
   },
   t(key, vars) {
-    const d = DICTS[get().lang] ?? RU;
-    let s = d[key] ?? key;
+    // Fall back EN → RU so a key missing from a newer dictionary still reads
+    // as text instead of a raw "a.b.c" identifier.
+    const lang = get().lang;
+    let s = DICTS[lang]?.[key] ?? DICTS.en[key] ?? RU[key] ?? key;
     if (vars) {
       for (const [k, v] of Object.entries(vars)) {
         s = s.replaceAll(`{${k}}`, String(v));
@@ -1011,3 +1056,6 @@ export const useI18n = create<I18nState>((set, get) => ({
     return s;
   },
 }));
+
+// Exposed for the dictionary-parity test in tests/frontend.test.mjs.
+export const __DICTS = DICTS;
