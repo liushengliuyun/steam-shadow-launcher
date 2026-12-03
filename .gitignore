@@ -34,3 +34,6 @@ steam-shadow-launcher-portable-*.exe
 # OMC agent state
 .omc/
 src-tauri/.omc/
+
+# Vendored installer binaries (fetched by `npm run portable`)
+vendor/*.exe

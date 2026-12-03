@@ -9,6 +9,7 @@ mod junction;
 mod launcher;
 mod library;
 mod lifecycle;
+mod locale;
 mod sandbox_config;
 mod sandboxie;
 mod sda;
@@ -41,6 +42,26 @@ fn main() {
             .and_then(|dir| sandboxie::prepare_current_box(login, dir.into()));
         if let Err(e) = &result {
             eprintln!("{e}");
+        }
+        std::process::exit(if result.is_ok() { 0 } else { 1 });
+    }
+    // One-shot elevated helper: writes the Sandboxie.ini section for a box and
+    // exits. Spawned via UAC from `sandboxie::create_box_elevated` when the box
+    // does not exist yet. It deliberately never starts Start.exe — an elevated
+    // Start.exe hangs and is what made sandbox launches fail.
+    if let Some(login) = args.iter().find_map(|a| a.strip_prefix("--create-box=")) {
+        let login = login.to_string();
+        let result = (|| -> error::AppResult<()> {
+            let s = settings::load()?;
+            let main = steam_paths::detect(s.main_steam_path_override.clone())?;
+            let sb = sandboxie::detect();
+            if !sb.installed {
+                return Err(error::AppError::NotFound("Sandboxie not installed".into()));
+            }
+            sandboxie::ensure_box(&sb, &main, &login).map(|_| ())
+        })();
+        if let Err(e) = &result {
+            eprintln!("create-box failed: {e}");
         }
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
@@ -98,9 +119,8 @@ fn main() {
             commands::default_workspace,
             commands::detect_sandboxie,
             commands::install_sandboxie,
+            commands::sandboxie_installer_source,
             commands::download_and_install_sandboxie,
-            commands::is_elevated,
-            commands::relaunch_as_admin,
             commands::list_running_games,
             commands::revert_last_switch,
             commands::close_window,

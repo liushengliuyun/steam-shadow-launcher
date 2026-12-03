@@ -139,9 +139,6 @@ fn is_elevated() -> bool {
     }
 }
 
-pub fn is_elevated_pub() -> bool {
-    is_elevated()
-}
 
 /// Ensure the host's Steam Client Service (steamservice.exe) is up. When
 /// Steam is launched for the first time after login, it starts this service
@@ -233,33 +230,6 @@ fn is_process_running(name: &str) -> bool {
         let _ = CloseHandle(snap);
         found
     }
-}
-
-pub fn relaunch_self_as_admin() -> AppResult<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-    let exe = std::env::current_exe().map_err(|e| AppError::Other(format!("current_exe: {e}")))?;
-    let verb: Vec<u16> = "runas\0".encode_utf16().collect();
-    let file: Vec<u16> = exe
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let mut sei = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        lpVerb: PCWSTR(verb.as_ptr()),
-        lpFile: PCWSTR(file.as_ptr()),
-        nShow: SW_SHOWNORMAL.0,
-        ..unsafe { std::mem::zeroed() }
-    };
-    unsafe {
-        ShellExecuteExW(&mut sei as *mut _)
-            .map_err(|e| AppError::Process(format!("ShellExecuteExW(self runas): {e}")))?;
-    }
-    Ok(())
 }
 
 /// Use ShellExecuteExW with verb="runas" to trigger UAC, then WaitForSingleObject
@@ -499,6 +469,63 @@ fn is_sandman_running() -> bool {
     is_process_running("SandMan.exe")
 }
 
+/// Run a one-shot elevated copy of this exe with `--create-box=<login>` and
+/// wait for it. The elevated child only writes Sandboxie.ini — it never spawns
+/// Start.exe, which is what hangs under elevation.
+fn create_box_elevated(login: &str) -> AppResult<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SEE_MASK_NO_CONSOLE, SHELLEXECUTEINFOW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let exe = std::env::current_exe()?;
+    let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+    let file: Vec<u16> = exe
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let params: Vec<u16> = format!("--create-box={login}\0").encode_utf16().collect();
+
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NO_CONSOLE,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+
+    unsafe {
+        ShellExecuteExW(&mut sei as *mut _)
+            .map_err(|e| AppError::Process(format!("create box (UAC): {e}")))?;
+        if sei.hProcess.is_invalid() {
+            return Err(AppError::Process("create box (UAC): no process".into()));
+        }
+        let waited = WaitForSingleObject(sei.hProcess, 120_000);
+        let mut code: u32 = 1;
+        let _ = GetExitCodeProcess(sei.hProcess, &mut code);
+        let _ = CloseHandle(sei.hProcess);
+        if waited != WAIT_OBJECT_0 {
+            return Err(AppError::Process(
+                "create box: administrator prompt timed out or was dismissed".into(),
+            ));
+        }
+        if code != 0 {
+            return Err(AppError::Process(format!(
+                "create box: elevated helper exited with {code}"
+            )));
+        }
+    }
+    tracing::info!("create_box_elevated: box for {login} created");
+    Ok(())
+}
+
 /// Make sure SandMan.exe is running so the Sandboxie driver is loaded.
 /// Spawn it detached + autorun behaviour (no UI popup) if not.
 fn ensure_sandman_running(info: &SandboxieInfo) -> AppResult<()> {
@@ -735,7 +762,7 @@ pub fn ensure_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) -> Ap
         .any(|(n, l)| n.eq_ignore_ascii_case(&name) && l.eq_ignore_ascii_case(login))
     {
         return Err(AppError::NotReady(format!(
-            "Sandbox '{name}' is not configured yet. Run the launcher once as              administrator so it can create the box, then it works without."
+            "Sandbox '{name}' is not configured yet. Start the launcher once as administrator so it can create the box; after that it works unelevated."
         )));
     }
     Ok(name)
@@ -1010,7 +1037,20 @@ pub fn bring_boxed_window_on_screen(since: std::time::SystemTime) {
 
 pub fn launch_in_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) -> AppResult<u32> {
     // Repair legacy templates before SandMan reads the config and raises SBIE1411.
-    let name = ensure_box(info, main, login)?;
+    //
+    // Writing Sandboxie.ini needs admin, but only once per box. Rather than
+    // failing with "run me as administrator" (which also makes Start.exe hang),
+    // run a one-shot elevated copy of ourselves that does nothing but write the
+    // config. The launcher itself stays unelevated.
+    let name = match ensure_box(info, main, login) {
+        Ok(n) => n,
+        Err(AppError::NotReady(_)) if !is_elevated() => {
+            tracing::info!("launch_in_box: box missing and launcher unelevated; creating it via UAC");
+            create_box_elevated(login)?;
+            ensure_box(info, main, login)?
+        }
+        Err(e) => return Err(e),
+    };
     // Portable mode: Sandboxie driver is only loaded while SandMan.exe runs.
     // Without it, Start.exe silently exits with code 1 and the box never opens.
     ensure_sandman_running(info)?;

@@ -1,12 +1,13 @@
 {
   "name": "steam-shadow-launcher",
   "private": true,
-  "version": "0.2.5",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "node --test tests/frontend.test.mjs",
+    "test": "node --test tests/frontend.test.mjs tests/i18n.test.mjs",
+    "portable": "powershell -ExecutionPolicy Bypass -File scripts/make-portable.ps1",
     "preview": "vite preview",
     "tauri": "tauri"
   },

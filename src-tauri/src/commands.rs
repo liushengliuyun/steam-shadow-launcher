@@ -295,9 +295,62 @@ fn emit_progress(
     );
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SandboxieSource {
+    /// `"bundled"` when an installer ships next to the launcher exe,
+    /// `"download"` when it has to be fetched.
+    pub kind: &'static str,
+    pub name: Option<String>,
+    pub path: Option<String>,
+}
+
+/// Tells the UI whether installing Sandboxie needs the network at all.
+#[tauri::command(async)]
+pub fn sandboxie_installer_source() -> SandboxieSource {
+    match download::find_bundled_installer() {
+        Some(p) => SandboxieSource {
+            kind: "bundled",
+            name: p.file_name().map(|n| n.to_string_lossy().into_owned()),
+            path: Some(p.to_string_lossy().into_owned()),
+        },
+        None => SandboxieSource {
+            kind: "download",
+            name: None,
+            path: None,
+        },
+    }
+}
+
 #[tauri::command]
 pub async fn download_and_install_sandboxie(app: AppHandle) -> AppResult<SandboxieInfo> {
     tauri::async_runtime::spawn_blocking(move || -> AppResult<SandboxieInfo> {
+        // Offline path first: the portable release ships the installer, so a
+        // machine with no GitHub access (or none at all) still works.
+        if let Some(bundled) = download::find_bundled_installer() {
+            emit_progress(
+                &app,
+                "installing",
+                0,
+                None,
+                bundled.file_name().map(|n| n.to_string_lossy().into_owned()),
+            );
+            tracing::info!("bundled installer present: {}", bundled.display());
+            match sandboxie::install_silent(&bundled) {
+                Ok(()) => {
+                    let info = sandboxie::detect();
+                    if info.installed {
+                        let mut s = settings::load()?;
+                        s.sandboxie_install_attempted = true;
+                        settings::save(&s).ok();
+                        emit_progress(&app, "done", 0, None, None);
+                        return Ok(info);
+                    }
+                }
+                Err(e) => tracing::warn!("bundled install_silent failed: {e}"),
+            }
+            tracing::warn!("bundled installer did not produce a working Sandboxie; falling back to download");
+        }
+
         emit_progress(&app, "resolving", 0, None, None);
         let asset = download::fetch_latest_sandboxie_asset()?;
         let dst = download::downloads_dir()?.join(&asset.name);
@@ -398,20 +451,6 @@ pub fn start_drag(app: tauri::AppHandle) -> AppResult<()> {
         w.start_dragging()
             .map_err(|e| AppError::Other(format!("drag: {e}")))?;
     }
-    Ok(())
-}
-
-#[tauri::command(async)]
-pub fn is_elevated() -> AppResult<bool> {
-    Ok(sandboxie::is_elevated_pub())
-}
-
-#[tauri::command(async)]
-pub fn relaunch_as_admin(app: AppHandle) -> AppResult<()> {
-    sandboxie::relaunch_self_as_admin()?;
-    // Give the new process a moment to spawn before we exit.
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    app.exit(0);
     Ok(())
 }
 
