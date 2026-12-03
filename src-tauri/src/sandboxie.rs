@@ -723,7 +723,21 @@ pub fn ensure_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) -> Ap
         SuppressMessage=*\n"
     );
     config.text = crate::sandbox_config::merge_section(&config.text, &name, &block);
-    config.save(&ini)?;
+    // Writing Sandboxie.ini requires administrator rights, but running
+    // Start.exe does not — and elevated Start.exe is what makes the box open
+    // unreliably on this machine. So an unelevated launcher treats the config
+    // as read-only: if the box already has the rules it needs, carry on; if
+    // not, say so instead of failing the launch.
+    if is_elevated() {
+        config.save(&ini)?;
+    } else if !crate::sandbox_config::managed_boxes(&config.text)
+        .iter()
+        .any(|(n, l)| n.eq_ignore_ascii_case(&name) && l.eq_ignore_ascii_case(login))
+    {
+        return Err(AppError::NotReady(format!(
+            "Sandbox '{name}' is not configured yet. Run the launcher once as              administrator so it can create the box, then it works without."
+        )));
+    }
     Ok(name)
 }
 

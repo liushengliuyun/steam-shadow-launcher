@@ -93,9 +93,10 @@ fn launch_inner(
             if !sandboxie.installed {
                 return Err(AppError::NotReady("Sandboxie-Plus not installed".into()));
             }
-            if !sandboxie::is_elevated_pub() {
-                return Err(AppError::NotReady("NEED_ADMIN".into()));
-            }
+            // Deliberately NOT requiring elevation: Start.exe starts the
+            // sandboxed program reliably only when the caller is unelevated
+            // (an elevated parent leaves it stuck on a single thread). Box
+            // creation still needs admin, and ensure_box reports that case.
             sandboxie::ensure_steam_client_service(main).ok();
             let pid = sandboxie::launch_in_box(sandboxie, main, &account.login)?;
             if let Some(id) = appid {

@@ -209,79 +209,7 @@ fn headless_launch(login: &str) -> Result<(), String> {
         .ok_or_else(|| format!("account '{login}' not found"))?;
     let mode = launcher::LaunchMode::parse(&s.default_launch_mode).map_err(|e| e.to_string())?;
 
-    // SANDBOX requires admin. If we're not elevated, prompt the user (via
-    // MessageBoxW since we have no UI) and re-launch self with --launch=...
-    // under UAC. Without this the .lnk shortcut would silently exit(1).
-    if matches!(mode, launcher::LaunchMode::Sandbox) && !sandboxie::is_elevated_pub() {
-        let proceed = message_box_yesno(
-            "Steam Shadow Launcher",
-            &format!(
-                "Sandbox mode requires administrator rights.\n\nLaunch '{login}' with elevated privileges?"
-            ),
-        );
-        if !proceed {
-            return Err("user canceled UAC pre-prompt".into());
-        }
-        relaunch_self_with_args(&format!("--launch={login}"))
-            .map_err(|e| format!("relaunch as admin failed: {e}"))?;
-        return Ok(());
-    }
-
     let _ = launcher::launch(&ws, &main, &sb, &account, mode).map_err(|e| e.to_string())?;
     let _ = workspace::touch_last_launch(&ws, login);
-    Ok(())
-}
-
-fn message_box_yesno(title: &str, body: &str) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
-    };
-    let title_w: Vec<u16> = std::ffi::OsStr::new(title)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let body_w: Vec<u16> = std::ffi::OsStr::new(body)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    unsafe {
-        let r = MessageBoxW(
-            None,
-            PCWSTR(body_w.as_ptr()),
-            PCWSTR(title_w.as_ptr()),
-            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
-        );
-        r == IDYES
-    }
-}
-
-fn relaunch_self_with_args(args: &str) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-    let exe = std::env::current_exe()?;
-    let verb: Vec<u16> = "runas\0".encode_utf16().collect();
-    let file: Vec<u16> = exe
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let params: Vec<u16> = args.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut sei = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        lpVerb: PCWSTR(verb.as_ptr()),
-        lpFile: PCWSTR(file.as_ptr()),
-        lpParameters: PCWSTR(params.as_ptr()),
-        nShow: SW_SHOWNORMAL.0,
-        ..unsafe { std::mem::zeroed() }
-    };
-    unsafe {
-        ShellExecuteExW(&mut sei as *mut _)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
-    }
     Ok(())
 }
