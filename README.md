@@ -4,7 +4,7 @@ Steam account switcher, parallel launcher and desktop authenticator for Windows.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-66edb7)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-242d29)
-![Source version](https://img.shields.io/badge/source-v0.3.0-242d29)
+![Source version](https://img.shields.io/badge/source-v0.3.1-242d29)
 [![Built with Tauri](https://img.shields.io/badge/Tauri-2-242d29)](https://tauri.app)
 
 **Русский** · [English](#english) · [简体中文](#简体中文) · [Releases](https://github.com/liushengliuyun/steam-shadow-launcher/releases)
@@ -43,7 +43,7 @@ Steam account switcher, parallel launcher and desktop authenticator for Windows.
 
 Готовые сборки находятся в [Releases](https://github.com/liushengliuyun/steam-shadow-launcher/releases). Скачайте `SteamShadowLauncher-v<version>-x64-portable.exe`; контрольные суммы публикуются в `SHA256SUMS.txt`.
 
-**Актуальная версия — [v0.3.0](https://github.com/liushengliuyun/steam-shadow-launcher/releases/tag/v0.3.0). [Скачать portable для Windows x64](https://github.com/liushengliuyun/steam-shadow-launcher/releases/download/v0.3.0/SteamShadowLauncher-v0.3.0-x64-portable.exe).** Установщик Sandboxie-Plus идёт в комплекте. Скриншоты выше сделаны на v0.2.5 — интерфейс с тех пор не менялся, кроме переключателя языка.
+**Актуальная версия — [v0.3.1](https://github.com/liushengliuyun/steam-shadow-launcher/releases/tag/v0.3.1). [Скачать portable для Windows x64](https://github.com/liushengliuyun/steam-shadow-launcher/releases/download/v0.3.1/SteamShadowLauncher-v0.3.1-x64-portable.exe).** Установщик Sandboxie-Plus идёт в комплекте. Скриншоты выше сделаны на v0.2.5 — интерфейс с тех пор не менялся, кроме переключателя языка.
 
 1. Запустите приложение и выберите папку данных (workspace).
 2. Импортируйте аккаунты, сохранённые в локальном Steam, или добавьте аккаунт вручную. Если Steam больше не принимает сохранённую сессию, потребуется повторный вход.
@@ -126,7 +126,7 @@ Steam Shadow Launcher combines Steam account switching, parallel clients via San
 
 ### Current version and screenshots
 
-The current release is **[v0.3.0](https://github.com/liushengliuyun/steam-shadow-launcher/releases/tag/v0.3.0)**. **[Download the Windows x64 portable build](https://github.com/liushengliuyun/steam-shadow-launcher/releases/download/v0.3.0/SteamShadowLauncher-v0.3.0-x64-portable.exe).** The Sandboxie-Plus installer ships with it. The screenshots above were taken on v0.2.5 — the UI is unchanged since, apart from the language switch; all accounts, codes and operations in them are synthetic.
+The current release is **[v0.3.1](https://github.com/liushengliuyun/steam-shadow-launcher/releases/tag/v0.3.1)**. **[Download the Windows x64 portable build](https://github.com/liushengliuyun/steam-shadow-launcher/releases/download/v0.3.1/SteamShadowLauncher-v0.3.1-x64-portable.exe).** The Sandboxie-Plus installer ships with it. The screenshots above were taken on v0.2.5 — the UI is unchanged since, apart from the language switch; all accounts, codes and operations in them are synthetic.
 
 - [Accounts and inline 2FA](docs/screenshots/accounts-v025.jpg)
 - [Market confirmations and both sides of a trade](docs/screenshots/confirmations-v025.jpg)

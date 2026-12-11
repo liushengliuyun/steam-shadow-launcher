@@ -12,7 +12,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `SteamShadowLauncher-v0.3.0-x64-portable.exe` | 启动器本体，绿色免安装 |
+| `SteamShadowLauncher-v0.3.1-x64-portable.exe` | 启动器本体，绿色免安装 |
 | `Sandboxie-Plus-x64-v1.19.1.exe` | 沙箱引擎安装程序。放在启动器旁边，程序会自动找到它，**离线**安装 |
 | `SHA256SUMS.txt` | 校验值，可选 |
 

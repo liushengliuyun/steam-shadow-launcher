@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.3.1 — 2026-12-11
+
+Two regressions in v0.3.0, both of the same shape: a check that looked right
+but tested the wrong thing.
+
+### Language choice was never saved
+
+`save_settings` clamped the incoming value with `if language == "en" { "en" }
+else { "ru" }`. Picking 中文 therefore persisted `"ru"`, and the next launch
+came up Russian again — the switcher appeared to do nothing across restarts.
+
+The mapping now lives in `locale::normalize_lang`, which round-trips every
+value the UI can send (`zh`, `en`, `ru`, and `zh-CN`-style tags), trims
+whitespace, and only falls back to the OS language when the value is empty.
+Covered by `ui_language_choices_survive_persisting`.
+
+### "Invalid sandbox name" when launching an account
+
+`ensure_box` merged the new `[SteamShadow_*]` section into the in-memory
+config text and *then* asked `managed_boxes()` whether the box already
+existed. Merging had just inserted it, so the answer was always yes, the
+"needs admin to create" guard never fired, and an unelevated launcher passed
+`Start.exe` a box name that had never been written to `Sandboxie.ini`.
+Sandboxie rejected it with "invalid sandbox name".
+
+The existence check now runs against the on-disk text *before* merging
+(`sandbox_config::has_box`), so `launch_in_box` takes its one-shot UAC path
+and creates the box first. Covered by
+`has_box_is_false_before_merge_and_true_after`.
+
 ## v0.3.0 — 2026-12-03
 
 Makes the project usable from a clean machine, fixes sandbox launching for
