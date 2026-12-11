@@ -749,18 +749,21 @@ pub fn ensure_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) -> Ap
         NoUACProxy=y\n\
         SuppressMessage=*\n"
     );
+    // Capture whether the box already exists in the *on-disk* config BEFORE
+    // merging, otherwise the guard below is vacuous: merge_section inserts the
+    // section into `config.text`, so managed_boxes() would always find it and
+    // an unelevated launcher would happily pass a non-existent box name to
+    // Start.exe — which Sandboxie rejects with "invalid sandbox name".
+    let box_already_existed = crate::sandbox_config::has_box(&config.text, &name);
     config.text = crate::sandbox_config::merge_section(&config.text, &name, &block);
     // Writing Sandboxie.ini requires administrator rights, but running
     // Start.exe does not — and elevated Start.exe is what makes the box open
     // unreliably on this machine. So an unelevated launcher treats the config
-    // as read-only: if the box already has the rules it needs, carry on; if
-    // not, say so instead of failing the launch.
+    // as read-only: if the box already exists, carry on; if not, say so and
+    // let launch_in_box create it through a one-shot UAC helper.
     if is_elevated() {
         config.save(&ini)?;
-    } else if !crate::sandbox_config::managed_boxes(&config.text)
-        .iter()
-        .any(|(n, l)| n.eq_ignore_ascii_case(&name) && l.eq_ignore_ascii_case(login))
-    {
+    } else if !box_already_existed {
         return Err(AppError::NotReady(format!(
             "Sandbox '{name}' is not configured yet. Start the launcher once as administrator so it can create the box; after that it works unelevated."
         )));

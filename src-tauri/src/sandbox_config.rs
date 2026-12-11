@@ -164,6 +164,12 @@ pub fn managed_boxes(text: &str) -> Vec<(String, String)> {
     out
 }
 
+pub fn has_box(text: &str, name: &str) -> bool {
+    managed_boxes(text)
+        .iter()
+        .any(|(n, _)| n.eq_ignore_ascii_case(name))
+}
+
 pub fn has_template(text: &str, name: &str) -> bool {
     let wanted = format!("Template_{name}");
     text.lines()
@@ -335,5 +341,32 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_file(path.with_extension("ini.steam-shadow.bak")).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    /// Regression: the "does this box exist?" question must be asked of the
+    /// text read from disk, NOT of the text after merge_section(). Merging
+    /// inserts the section, so a post-merge check always answers "yes" and an
+    /// unelevated launcher passes a non-existent box name to Start.exe, which
+    /// Sandboxie rejects with "invalid sandbox name".
+    #[test]
+    fn has_box_is_false_before_merge_and_true_after() {
+        let disk = "[GlobalSettings]\nConfigLevel=10\n";
+        assert!(!has_box(disk, "SteamShadow_abc"));
+
+        let merged = merge_section(disk, "SteamShadow_abc", "BoxNameTitle=SS:someone\n");
+        // The merged text of course contains it — which is exactly why the
+        // existence check must run before merging.
+        assert!(has_box(&merged, "SteamShadow_abc"));
+        assert!(has_box(&merged, "steamshadow_ABC"), "case-insensitive");
+        assert!(!has_box(&merged, "SteamShadow_other"));
+    }
+
+    #[test]
+    fn merge_section_keeps_existing_values() {
+        let disk = "[SteamShadow_abc]\nBoxNameTitle=SS:someone\nCopyLimitKb=999\n";
+        let merged = merge_section(disk, "SteamShadow_abc", "CopyLimitKb=1048576\nTemplate=SkipHook\n");
+        assert!(merged.contains("CopyLimitKb=999"), "existing value must win");
+        assert!(merged.contains("Template=SkipHook"), "missing key is added");
+        assert!(!merged.contains("CopyLimitKb=1048576"));
     }
 }

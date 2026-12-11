@@ -60,11 +60,10 @@ pub fn get_settings() -> AppResult<Settings> {
 #[tauri::command(async)]
 pub fn save_settings(settings: Settings) -> AppResult<()> {
     settings::update(|current| {
-        current.language = if settings.language == "en" {
-            "en".into()
-        } else {
-            "ru".into()
-        };
+        // Persisting must not lose the user's choice: the old code clamped to
+        // `== "en" ? en : ru`, so picking 中文 stored "ru" and the selection
+        // never survived a restart.
+        current.language = crate::locale::normalize_lang(&settings.language);
         current.default_launch_mode = settings.default_launch_mode;
     })
 }
