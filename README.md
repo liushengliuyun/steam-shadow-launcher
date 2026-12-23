@@ -107,7 +107,7 @@ python tests/ui/serve.py
 
 Откройте `http://127.0.0.1:18743/showcase.html`. Этот стенд используется для скриншотов, не обращается к локальным аккаунтам и не выполняет операции в Steam. Изображения предметов загружаются с публичного CDN Steam. [Как обновить снимки](docs/screenshots/README.md).
 
-История исправлений и проверок: [ревью и исправления](docs/review-2026-09-19/FIXES.md), [интерфейс v0.2.5](docs/review-2026-09-19/FLUENT-IMPLEMENTATION.md). Реальные сделки и совместимость всех игр с Sandboxie не входят в автоматические тесты.
+История исправлений и проверок: [ревью и исправления](docs/review-2026-09-19/FIXES.md), [интерфейс v0.2.5](docs/review-2026-09-19/FLUENT-IMPLEMENTATION.md). Реальные сделки и совместимость всех игр с Sandboxie не входят в автоматические тесты. Заметки по устранению неполадок (диалог 1752 в песочнице, правка Sandboxie.ini, нюансы сборки, поиск локального прокси): [docs/TROUBLESHOOTING-zh.md](docs/TROUBLESHOOTING-zh.md).
 
 ## Благодарности и лицензия
 
@@ -147,7 +147,7 @@ The current release is **[v0.3.2](https://github.com/liushengliuyun/steam-shadow
 
 Download `SteamShadowLauncher-v<version>-x64-portable.exe` from [Releases](https://github.com/liushengliuyun/steam-shadow-launcher/releases). Checksums are provided in `SHA256SUMS.txt`.
 
-Choose a workspace, then import accounts saved in the local Steam client or add an account manually. Steam may ask you to sign in again if its saved authorization has expired. Select **Switch** to restart the main client under another account, or **Sandbox** to launch an additional client. Sandbox requires Sandboxie-Plus — the official installer ships next to the portable build, so the app installs it without a download. Some games and anti-cheat systems do not support sandboxed execution.
+Choose a workspace, then import accounts saved in the local Steam client or add an account manually. Steam may ask you to sign in again if its saved authorization has expired. Select **Switch** to restart the main client under another account, or **Sandbox** to launch an additional client. Sandbox requires Sandboxie-Plus — the official installer ships next to the portable build, so the app installs it without a download. Some games and anti-cheat systems do not support sandboxed execution. Troubleshooting notes (the sandbox 1752 dialog, manual Sandboxie.ini edits, build gotchas, finding a local proxy): [docs/TROUBLESHOOTING-zh.md](docs/TROUBLESHOOTING-zh.md).
 
 Import a `.maFile` or use the **Steam Guard** enrollment wizard for 2FA. Steam may require email or phone verification during enrollment.
 
@@ -249,6 +249,8 @@ Built with Tauri, React, Vite and Zustand; Sandboxie-Plus provides the external 
 Steam Shadow Launcher 把 Steam 账号切换、Sandboxie-Plus 多开和桌面 Steam 令牌合到一个窗口里。深色界面配绿色点缀、自带像素字体、半透明面板和可调背景粒子。界面语言：简体中文 / English / Русский（首次启动按系统语言自动选择）。
 
 > 只想直接用？见 [从零开始使用](docs/QUICKSTART-zh.md)：下载哪两个文件、哪些事不能做、界面上每个按钮干什么，一页讲完。
+>
+> 遇到问题先查 [踩坑与排查记录](docs/TROUBLESHOOTING-zh.md)：SteamService 1752 弹窗、手工改 Sandboxie.ini、构建与代理探测。
 
 ### 功能
 
