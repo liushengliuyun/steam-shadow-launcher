@@ -130,7 +130,14 @@ pub fn isolate_steam(text: &str, main_dir: &str) -> String {
                     || value.eq_ignore_ascii_case(main_dir)))
                 || (key.eq_ignore_ascii_case("OpenIpcPath")
                     && (value.eq_ignore_ascii_case("*\\BaseNamedObjects*\\Steam*")
-                        || value.eq_ignore_ascii_case("*\\BaseNamedObjects*\\__valve*")))
+                        || value.eq_ignore_ascii_case("*\\BaseNamedObjects*\\__valve*")
+                        // "\\RPC Control\\steam*" was dropped in v0.3.2: it let the
+                        // boxed SteamService register into the real object namespace
+                        // and collide with the host Steam Client Service endpoints,
+                        // which pops a Win32 1752 ("server endpoint cannot run the
+                        // operation") dialog and stalls game launch. Steam runs fine
+                        // without the rule (verified against Sandboxie 5.74.1).
+                        || value.eq_ignore_ascii_case("\\RPC Control\\steam*")))
                 || (key.eq_ignore_ascii_case("OpenWinClass")
                     && value.eq_ignore_ascii_case("Valve_*")))
         })
@@ -256,12 +263,13 @@ pub fn merge_section(text: &str, name: &str, defaults: &str) -> String {
 mod tests {
     #[test]
     fn isolation_removes_only_generated_shared_profile_rules() {
-        let source = "[UserBox]\nOpenFilePath=C:\\Steam\\*\n[SteamShadow_old]\nBoxNameTitle=SS:foo-bar\nOpenFilePath=C:\\Steam\\*\nOpenFilePath=C:\\Steam\\steamapps\\*\nOpenIpcPath=*\\BaseNamedObjects*\\Steam*\nOpenWinClass=Valve_*\n";
+        let source = "[UserBox]\nOpenFilePath=C:\\Steam\\*\n[SteamShadow_old]\nBoxNameTitle=SS:foo-bar\nOpenFilePath=C:\\Steam\\*\nOpenFilePath=C:\\Steam\\steamapps\\*\nOpenIpcPath=*\\BaseNamedObjects*\\Steam*\nOpenIpcPath=\\RPC Control\\steam*\nOpenWinClass=Valve_*\n";
         let isolated = isolate_steam(source, "C:\\Steam");
         assert_eq!(isolated.matches("OpenFilePath=C:\\Steam\\*\n").count(), 1);
         assert!(isolated.contains("OpenFilePath=C:\\Steam\\steamapps\\*"));
         assert!(!isolated.contains("OpenWinClass=Valve_*"));
         assert!(!isolated.contains("OpenIpcPath=*\\BaseNamedObjects*\\Steam*"));
+        assert!(!isolated.contains("OpenIpcPath=\\RPC Control\\steam*"));
         assert_eq!(
             managed_boxes(&isolated),
             vec![("SteamShadow_old".into(), "foo-bar".into())]

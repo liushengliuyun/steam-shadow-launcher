@@ -720,7 +720,6 @@ pub fn ensure_box(info: &SandboxieInfo, main: &MainSteamInfo, login: &str) -> Ap
         OpenFilePath={main_dir}\\steamapps\\*\n\
         OpenFilePath={main_dir}\\steamapps\n\
         {library_rules}\
-        OpenIpcPath=\\RPC Control\\steam*\n\
         OpenWinClass=SDL_app\n\
         CopyLimitKb=1048576\n\
         CopyLimitSilent=y\n\
