@@ -110,6 +110,8 @@ const RU: Dict = {
   "update.later": "Позже",
   "update.viewOnGithub": "На GitHub",
   "update.downloading": "Скачивание новой версии…",
+  "update.progress": "Скачивание… {percent}%",
+  "update.verifying": "Проверка загрузки…",
   "update.restarting": "Перезапуск…",
   "update.noAsset": "В релизе нет портативного .exe — обнови вручную через GitHub.",
   // sidebar
@@ -615,6 +617,8 @@ const EN: Dict = {
   "update.later": "Later",
   "update.viewOnGithub": "View on GitHub",
   "update.downloading": "Downloading new build…",
+  "update.progress": "Downloading… {percent}%",
+  "update.verifying": "Verifying download…",
   "update.restarting": "Restarting…",
   "update.noAsset": "Release has no portable .exe asset — update manually via GitHub.",
   "sb.mode": "Launch mode",

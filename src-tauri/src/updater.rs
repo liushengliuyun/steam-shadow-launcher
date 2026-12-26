@@ -17,9 +17,11 @@
 //! DETACHED_PROCESS` so the Windows shell doesn't flash a black console
 //! window in the user's face. We then ask Tauri to gracefully exit.
 
+use crate::download::get_with_mirrors;
 use crate::error::{AppError, AppResult};
-use crate::http;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -60,6 +62,11 @@ pub struct UpdateInfo {
     pub release_title: String,
     /// Markdown body of the release notes (truncated to keep IPC sane).
     pub notes: String,
+    /// Hex SHA-256 of the picked exe asset, taken from the release's
+    /// `SHA256SUMS.txt` when that asset exists and could be fetched. `None`
+    /// means the download cannot be verified and `apply_update` will install
+    /// unverified (a warning is logged).
+    pub sha256: Option<String>,
 }
 
 /// Strip a leading `v`/`V` and split into `(major, minor, patch, ..)`. Any
@@ -101,23 +108,19 @@ fn pick_portable_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
 
 pub fn check_update() -> AppResult<UpdateInfo> {
     let current = env!("CARGO_PKG_VERSION").to_string();
-    let resp = http::shared()
-        .get(REPO_RELEASES)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .map_err(|e| AppError::Other(format!("github releases: {e}")))?;
-    if !resp.status().is_success() {
-        return Err(AppError::Other(format!(
-            "github releases HTTP {}",
-            resp.status()
-        )));
-    }
+    // Same CN-network-first getter the Sandboxie installer uses: direct
+    // api.github.com first, the gh-proxy mirrors only after a logged failure.
+    // The success path is the same request as before.
+    let resp = get_with_mirrors(REPO_RELEASES)?;
     let rel: GhRelease = resp
         .json()
         .map_err(|e| AppError::Other(format!("parse release json: {e}")))?;
     let latest_clean = rel.tag_name.trim_start_matches(['v', 'V']).to_string();
     let has_update = is_strictly_newer(&rel.tag_name, &current);
     let asset = pick_portable_asset(&rel.assets);
+    // Best-effort: a missing or unparseable sums file must never fail the
+    // check itself — we degrade to "install unverified" and say so in the log.
+    let sha256 = asset.and_then(|a| fetch_asset_sha256(&rel.assets, &a.name));
     let notes = rel
         .body
         .clone()
@@ -135,16 +138,118 @@ pub fn check_update() -> AppResult<UpdateInfo> {
         release_url: rel.html_url,
         release_title: rel.name.unwrap_or_else(|| format!("v{latest_clean}")),
         notes,
+        sha256,
     })
 }
 
-/// Download URL → write the swap batch → exit. The batch handles the actual
-/// rename + relaunch after our process is gone.
+/// Locate the release's `SHA256SUMS.txt` asset, download it through the
+/// mirror-capable getter, and return the hash recorded for `exe_name`.
+/// Every step is best-effort: any failure degrades to `None` (warn-logged)
+/// because a missing checksum must never fail the update check.
+fn fetch_asset_sha256(assets: &[GhAsset], exe_name: &str) -> Option<String> {
+    let sums = match assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
+    {
+        Some(s) => s,
+        None => {
+            tracing::warn!(
+                "check_update: no SHA256SUMS.txt asset in the release; update will install unverified"
+            );
+            return None;
+        }
+    };
+    let dst =
+        std::env::temp_dir().join(format!("ssl-sha256sums-{}.txt", chrono_unix_seconds()));
+    crate::download::download_with_progress(&sums.browser_download_url, &dst, |_, _| {})
+        .map_err(|e| {
+            tracing::warn!("check_update: SHA256SUMS.txt download failed: {e}");
+            e
+        })
+        .ok()?;
+    let parsed = fs::read_to_string(&dst).ok().map(|c| parse_sha256sums(&c));
+    let _ = fs::remove_file(&dst);
+    let sums_map = match parsed {
+        Some(m) => m,
+        None => {
+            tracing::warn!(
+                "check_update: SHA256SUMS.txt unreadable; update will install unverified"
+            );
+            return None;
+        }
+    };
+    match sums_map.get(&exe_name.to_ascii_lowercase()) {
+        Some(h) => Some(h.clone()),
+        None => {
+            tracing::warn!(
+                "check_update: SHA256SUMS.txt has no entry for {exe_name}; update will install unverified"
+            );
+            None
+        }
+    }
+}
+
+/// Parse a sha256sum-style sums file: `<64-hex>  <name>` per line. Returns
+/// name → hash, both lowercased so lookups stay case-insensitive. Lines
+/// that don't match the format (blank lines, malformed entries, sums for
+/// other assets) are skipped; CRLF input is handled by trimming each line.
+fn parse_sha256sums(content: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((hash, rest)) = line.split_once(' ') else {
+            continue;
+        };
+        let hash = hash.trim();
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        // sha256sum's binary-mode marker (`hash *name`) — strip it so the
+        // name still matches the asset listing.
+        let name = rest.trim().strip_prefix('*').unwrap_or(rest.trim());
+        if name.is_empty() {
+            continue;
+        }
+        out.insert(name.to_ascii_lowercase(), hash.to_ascii_lowercase());
+    }
+    out
+}
+
+/// Stream `path` through SHA-256 and compare against `expected` (hex,
+/// case-insensitive). Pure check — the caller decides what happens to the
+/// file on failure (apply_update deletes the staged download on mismatch).
+fn verify_file_sha256(path: &std::path::Path, expected: &str) -> AppResult<()> {
+    let expected = expected.trim().to_ascii_lowercase();
+    let mut hasher = Sha256::new();
+    let mut f = fs::File::open(path)?;
+    std::io::copy(&mut f, &mut hasher)?;
+    let actual = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    if actual != expected {
+        return Err(AppError::Other(format!(
+            "sha256 mismatch: expected {expected}, got {actual}"
+        )));
+    }
+    Ok(())
+}
+
+/// Download URL (+ optional expected sha256) → write the swap batch → exit.
+/// The batch handles the actual rename + relaunch after our process is gone.
 ///
 /// Returns once the new exe is on disk and the batch is queued. The caller
 /// (Tauri command layer) then asks the AppHandle to exit so the swap can
 /// proceed.
-pub fn apply_update(url: &str) -> AppResult<()> {
+pub fn apply_update(
+    url: &str,
+    sha256: Option<&str>,
+    on_progress: impl FnMut(u64, Option<u64>),
+) -> AppResult<()> {
     let current_exe = std::env::current_exe()
         .map_err(|e| AppError::Other(format!("current_exe: {e}")))?;
     let exe_dir = current_exe
@@ -165,7 +270,17 @@ pub fn apply_update(url: &str) -> AppResult<()> {
     if new_exe.exists() {
         let _ = fs::remove_file(&new_exe);
     }
-    crate::download::download_with_progress(url, &new_exe, |_done, _total| {})?;
+    crate::download::download_with_progress(url, &new_exe, on_progress)?;
+
+    // 1b. Verify the download before touching the live exe: a corrupted or
+    //     tampered file must never be promoted. On any failure the staged
+    //     .new file is removed so a retry starts clean.
+    if let Some(expected) = sha256 {
+        if let Err(e) = verify_file_sha256(&new_exe, expected) {
+            let _ = fs::remove_file(&new_exe);
+            return Err(e);
+        }
+    }
 
     // 2. Stage the swap. Move live exe → *.old (we can't unlink it while the
     //    process is alive; rename works), then move new exe into the live
@@ -277,5 +392,58 @@ mod tests {
     fn semver_handles_prerelease() {
         // Pre-release suffix stripped → equal core, no upgrade.
         assert!(!is_strictly_newer("v0.2.0-rc1", "0.2.0"));
+    }
+
+    #[test]
+    fn parse_sha256sums_keeps_valid_lines_and_skips_the_rest() {
+        // Real release format: `hash  asset-name`, two spaces, CRLF or LF.
+        // Binary-mode `*` marker tolerated; short/garbage lines and entries
+        // for other assets must not produce a hit.
+        let content = "\
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  SteamShadowLauncher-v0.3.3-x64-portable.exe\r
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *Sandboxie-Plus-x64-v1.19.1.exe
+not-a-hash  bogus-name.exe
+ab  tooshort.exe
+";
+        let map = parse_sha256sums(content);
+        assert_eq!(
+            map.get("steamshadowlauncher-v0.3.3-x64-portable.exe"),
+            Some(&"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string())
+        );
+        assert_eq!(
+            map.get("sandboxie-plus-x64-v1.19.1.exe"),
+            Some(&"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string())
+        );
+        assert_eq!(map.get("bogus-name.exe"), None);
+        assert_eq!(map.get("tooshort.exe"), None);
+    }
+
+    #[test]
+    fn parse_sha256sums_lowercases_uppercase_hashes() {
+        let content = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  launcher.exe\n";
+        let map = parse_sha256sums(content);
+        assert_eq!(
+            map.get("launcher.exe"),
+            Some(&"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789".to_string())
+        );
+    }
+
+    #[test]
+    fn verify_file_sha256_known_vector() {
+        // sha256("") — the well-known empty-input vector.
+        const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let root = std::env::temp_dir().join(format!("ssl-verify-{}", chrono_unix_seconds()));
+        std::fs::create_dir_all(&root).unwrap();
+        let p = root.join("f.bin");
+        std::fs::write(&p, b"").unwrap();
+
+        assert!(verify_file_sha256(&p, EMPTY).is_ok());
+        // Expected hash is compared case-insensitively.
+        assert!(verify_file_sha256(&p, &EMPTY.to_ascii_uppercase()).is_ok());
+
+        let err = verify_file_sha256(&p, &"0".repeat(64)).unwrap_err();
+        assert!(err.to_string().contains("sha256 mismatch"));
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -97,6 +97,8 @@ export const ZH: Dict = {
   "update.later": "稍后",
   "update.viewOnGithub": "在 GitHub 查看",
   "update.downloading": "正在下载新版本…",
+  "update.progress": "正在下载… {percent}%",
+  "update.verifying": "正在校验下载…",
   "update.restarting": "正在重启…",
   "update.noAsset": "该版本没有便携版 .exe，请到 GitHub 手动更新。",
 

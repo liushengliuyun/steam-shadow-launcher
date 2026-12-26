@@ -417,11 +417,33 @@ pub async fn check_update() -> AppResult<crate::updater::UpdateInfo> {
         .map_err(|e| AppError::Other(format!("check_update join: {e}")))?
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct UpdateProgressEvent {
+    received: u64,
+    total: Option<u64>,
+}
+
 #[tauri::command]
-pub async fn apply_update(app: tauri::AppHandle, url: String) -> AppResult<()> {
-    tauri::async_runtime::spawn_blocking(move || crate::updater::apply_update(&url))
-        .await
-        .map_err(|e| AppError::Other(format!("apply_update join: {e}")))??;
+pub async fn apply_update(
+    app: tauri::AppHandle,
+    url: String,
+    sha256: Option<String>,
+) -> AppResult<()> {
+    // Emit needs its own handle: `app` itself is consumed by the exit
+    // thread below after the blocking job resolves.
+    let app_for_emit = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::updater::apply_update(&url, sha256.as_deref(), |received, total| {
+            // Throttled to 150 ms by download.rs's emit cadence; `total` is
+            // null when the server sent no Content-Length.
+            let _ = app_for_emit.emit(
+                "update:progress",
+                UpdateProgressEvent { received, total },
+            );
+        })
+    })
+    .await
+    .map_err(|e| AppError::Other(format!("apply_update join: {e}")))??;
     // Give the renderer ~300ms to flush the "restarting" toast before we
     // pull the rug. The detached cmd will wait for our PID to disappear
     // before promoting the new exe.

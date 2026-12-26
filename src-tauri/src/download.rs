@@ -18,7 +18,7 @@ const REPO_RELEASES: &str =
 /// API and release assets; `ghfast.top` refuses the API (403). Dead entries
 /// cost a connect timeout each, so only keep proxies that were actually seen
 /// working.
-const MIRROR_PREFIXES: &[&str] = &["https://gh-proxy.com/", "https://ghfast.top/"];
+pub(crate) const MIRROR_PREFIXES: &[&str] = &["https://gh-proxy.com/", "https://ghfast.top/"];
 
 /// Directories (relative to the launcher exe) that may hold the installer we
 /// ship alongside the portable build, so first run works completely offline.
@@ -132,8 +132,10 @@ pub fn find_bundled_installer_in(exe_dir: &std::path::Path) -> Option<PathBuf> {
     None
 }
 
-/// GET a URL, falling back to the configured GitHub mirrors.
-fn get_with_mirrors(url: &str) -> AppResult<reqwest::blocking::Response> {
+/// GET a URL, falling back to the configured GitHub mirrors. Shared with the
+/// self-update checker so the release API lookup survives a blocked
+/// `api.github.com`.
+pub(crate) fn get_with_mirrors(url: &str) -> AppResult<reqwest::blocking::Response> {
     let try_get = |u: &str| {
         http::shared()
             .get(u)

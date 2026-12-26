@@ -270,7 +270,17 @@ export interface UpdateInfo {
   release_url: string;
   release_title: string;
   notes: string;
+  /** Hex sha256 from the release's SHA256SUMS.txt; null = unverified install. */
+  sha256?: string | null;
 }
+
+/** Payload of the `update:progress` event emitted while the update downloads. */
+export interface UpdateProgress {
+  received: number;
+  total: number | null;
+}
+
+export const UPDATE_PROGRESS_EVENT = "update:progress";
 
 export const api = {
   recoverSettings: () => invoke<Settings>("recover_settings"),
@@ -395,7 +405,8 @@ export const api = {
     invoke<AddDiagnostic>("auth_add_diagnose", { login }),
   // ── Self-update ─────────────────────────────────────────────────────
   checkUpdate: () => invoke<UpdateInfo>("check_update"),
-  applyUpdate: (url: string) => invoke<void>("apply_update", { url }),
+  applyUpdate: (url: string, sha256?: string | null) =>
+    invoke<void>("apply_update", { url, sha256: sha256 ?? null }),
 };
 
 export async function pickFolder(title: string): Promise<string | null> {
