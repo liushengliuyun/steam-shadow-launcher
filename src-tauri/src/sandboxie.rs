@@ -143,13 +143,16 @@ fn is_elevated() -> bool {
 /// Ensure the host's Steam Client Service (steamservice.exe) is up. When
 /// Steam is launched for the first time after login, it starts this service
 /// automatically; but if the user never started Steam, a sandboxed Steam
-/// will hang forever on "Connecting" because it cannot spin the service up
-/// from inside the sandbox (insufficient rights across the sandbox boundary).
+/// will hang forever on "Connecting" to the real service.
 ///
-/// We side-step this by spawning the host `steam.exe -silent` for a moment,
-/// waiting until steamservice.exe appears in the process list, then shutting
-/// host Steam down again. The sandboxed Steam can then talk to the already-
-/// running service.
+/// We side-step this by spawning the host `steam.exe -silent` just long
+/// enough for steamservice.exe to appear, then shutting it down again. The
+/// bootstrap client must NOT outlive the bootstrap: a stray host Steam owns
+/// the real Steam* IPC objects and answers the in-box game's SteamAPI
+/// identity/licence probes as the wrong account, which breaks in-box game
+/// launches in confusing ways and quietly defeats any "is a host Steam
+/// running?" troubleshooting step. (The shutdown was promised in this
+/// comment since v0.1.0 but only implemented in v0.3.4.)
 pub fn ensure_steam_client_service(main: &MainSteamInfo) -> AppResult<()> {
     if is_steamservice_running() {
         tracing::info!("ensure_steam_client_service: already running");
@@ -160,13 +163,14 @@ pub fn ensure_steam_client_service(main: &MainSteamInfo) -> AppResult<()> {
     );
     // -silent makes Steam start to tray only — enough to spin up the service
     // without stealing focus.
-    Command::new(&main.steam_exe)
+    let mut bootstrap = Command::new(&main.steam_exe)
         .arg("-silent")
         .current_dir(&main.install_dir)
         .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
         .spawn()
         .map_err(|e| AppError::Process(format!("spawn host steam: {e}")))?;
     // Wait up to ~15s for steamservice.exe to appear (first boot is slow).
+    let mut service_up = false;
     for i in 0..150 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         if is_steamservice_running() {
@@ -177,13 +181,22 @@ pub fn ensure_steam_client_service(main: &MainSteamInfo) -> AppResult<()> {
             // Give the service a couple hundred ms to finish initialising
             // IPC endpoints before we hand off to the sandboxed client.
             std::thread::sleep(std::time::Duration::from_millis(500));
-            return Ok(());
+            service_up = true;
+            break;
         }
     }
-    tracing::warn!(
-        "ensure_steam_client_service: steamservice.exe did not appear within 15s; \
-         continuing anyway, sandboxed Steam may hang on 'Connecting'."
-    );
+    // Shut the bootstrap client down on every exit path. The stray host
+    // Steam owns the real Steam* IPC objects and answers the in-box game's
+    // SteamAPI identity/licence probes as the wrong account, and it quietly
+    // defeats any "is a host Steam running?" troubleshooting step.
+    let _ = bootstrap.kill();
+    let _ = bootstrap.wait();
+    if !service_up {
+        tracing::warn!(
+            "ensure_steam_client_service: steamservice.exe did not appear within 15s; \
+             continuing anyway, sandboxed Steam may hang on 'Connecting'."
+        );
+    }
     Ok(())
 }
 

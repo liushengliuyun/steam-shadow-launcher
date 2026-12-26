@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.3.4 — 2026-12-26
+
+One fix, found while debugging why Crimson Desert could not launch from a
+sandboxed Steam: the launcher itself was leaving a stealth host Steam
+running in the tray.
+
+### The service bootstrap left a stray host Steam running
+
+`ensure_steam_client_service` spawns the host `steam.exe -silent` to bring
+up steamservice.exe when no Steam client is running (a sandboxed Steam
+cannot start it from inside the box). The doc comment always promised the
+bootstrap client gets shut down afterwards — but the code never did it, so
+every sandbox launch that had to bootstrap the service left a host
+`steam.exe -silent` resident in the tray. That stray client owns the real
+Steam* IPC objects and answers the in-box game's SteamAPI identity/licence
+probes as whatever account it silently logged into, and it defeats any
+"is a host Steam running?" check during troubleshooting.
+
+The bootstrap client is now killed and reaped on every exit path of the
+bootstrap, including the service-timeout path.
+
 ## v0.3.3 — 2026-12-26
 
 Three fixes to the self-update path, all aimed at the same symptom: the
