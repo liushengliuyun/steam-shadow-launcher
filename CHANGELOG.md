@@ -1,5 +1,48 @@
 # Changelog
 
+## v0.3.3 — 2026-12-26
+
+Three fixes to the self-update path, all aimed at the same symptom: the
+launcher promised silent background updates, but for users on mainland-China
+networks the update prompt almost never appeared and downloads ran blind.
+
+### The startup update prompt was effectively invisible for CN users
+
+`check_update` called `api.github.com` directly, with no fallback. The
+Sandboxie installer has used a direct-then-mirror getter (`get_with_mirrors`,
+gh-proxy.com / ghfast.top) since v0.3.0, but the self-update check — which
+runs automatically at every startup — kept hitting the one endpoint that is
+most frequently unreachable. When the direct call failed there was no retry:
+the error was logged-and-dropped, and no update prompt ever showed.
+
+`check_update` now goes through the same mirror-capable getter as the rest of
+the app. The success path is unchanged (direct first, mirrors only after a
+logged failure), so users with normal GitHub access see identical behavior.
+
+### Downloads are verified before the live exe is swapped
+
+`apply_update` previously promoted whatever bytes arrived. Truncation was
+caught (download.rs checks Content-Length), but content was not — a proxy
+that served a corrupted or tampered body would have become the next
+launcher. Releases already ship a `SHA256SUMS.txt` asset; `check_update`
+now fetches and parses it (best-effort, warning-logged, and never a reason
+to fail the check) and returns the expected hash alongside the download
+URL. `apply_update` streams the staged `.new` file through SHA-256 before
+any rename; on mismatch the file is deleted and the swap aborts with a
+clear error, leaving the current build untouched. When no hash is
+available the update still proceeds — unverified, with a warning in the
+log.
+
+### Live download progress
+
+The download progress callback was discarded, so the modal showed an
+indefinite spinner for the whole download. `apply_update` now forwards
+progress over the `update:progress` event ({received, total} bytes,
+throttled by the existing 150 ms emit cadence), and the modal renders
+percent, received/total MB and a thin progress bar. The listener is
+unsubscribed on unmount and whenever the flow leaves the installing
+phase.
+
 ## v0.3.1 — 2026-12-11
 
 Two regressions in v0.3.0, both of the same shape: a check that looked right
